@@ -1,0 +1,76 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    name: Generate Xcode Project & Build Unsigned IPA
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 15+ (iOS 17 SDK)
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install XcodeGen via Homebrew
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode Project (FastingApp.xcodeproj)
+        run: |
+          xcodegen generate --spec project.yml
+          ls -la FastingApp.xcodeproj
+
+      - name: Build Unsigned Generic iOS App
+        run: |
+          xcodebuild build \
+            -project FastingApp.xcodeproj \
+            -scheme FastingApp \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Package FastingApp.app into FastingApp.ipa
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/FastingApp.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: Built application bundle not found at $APP_PATH"
+            exit 1
+          fi
+
+          rm -rf Payload FastingApp.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/FastingApp.app
+          zip -r9 FastingApp.ipa Payload
+          ls -lh FastingApp.ipa
+
+      - name: Upload FastingApp.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FastingApp-Unsigned-IPA
+          path: FastingApp.ipa
+          if-no-files-found: error
+          retention-days: 30

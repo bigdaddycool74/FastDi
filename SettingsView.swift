@@ -1,0 +1,716 @@
+import SwiftData
+import SwiftUI
+import UIKit
+import UserNotifications
+
+struct SettingsView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(TimerManager.self) private var timerManager
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(HealthKitManager.self) private var healthKitManager
+
+    @Query(sort: [SortDescriptor(\FastRecord.startDate, order: .reverse)])
+    private var fastRecords: [FastRecord]
+
+    @Query(sort: [SortDescriptor(\WeightRecord.date, order: .reverse)])
+    private var weightRecords: [WeightRecord]
+
+    @State private var showingThemeModal = false
+    @State private var showingResetConfirmation = false
+    @State private var toastMessage: String?
+
+    private let swatchColumns: [GridItem] = Array(
+        repeating: GridItem(.flexible(), spacing: 22),
+        count: 3
+    )
+
+    var body: some View {
+        @Bindable var bindableTheme = themeManager
+
+        NavigationStack {
+            ZStack(alignment: .top) {
+                themeManager.backgroundColor
+                    .ignoresSafeArea()
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 22) {
+                        appearanceCompactSection
+                        unitsAndFastingDefaultsSection(bindableTheme: bindableTheme)
+                        milestoneNotificationsSection(bindableTheme: bindableTheme)
+                        appleHealthSection(bindableTheme: bindableTheme)
+                        dataAndPrivacySection
+                        aboutFooterSection
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 36)
+                }
+
+                // Centered 3x3 Theme Swatch Modal Dialog Overlay (Matching Screenshot)
+                if showingThemeModal {
+                    themeSwatchDialogOverlay
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        .zIndex(20)
+                }
+
+                if let toastMessage {
+                    toastBanner(message: toastMessage)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .zIndex(30)
+                }
+            }
+            .animation(.snappy(duration: 0.22), value: showingThemeModal)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(themeManager.backgroundColor, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .confirmationDialog(
+                "Reset All Local Data?",
+                isPresented: $showingResetConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Delete All Fasts & Weight Logs", role: .destructive) {
+                    resetAllLocalSwiftData()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This permanently removes \(fastRecords.count) fasts and \(weightRecords.count) weight entries stored on this device. This action cannot be undone.")
+            }
+        }
+    }
+
+    // MARK: - 1. Compact Appearance & Theme Row
+
+    private var appearanceCompactSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(title: "APPEARANCE & THEMES", icon: "paintbrush.pointed.fill")
+
+            Button {
+                showingThemeModal = true
+            } label: {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Theme")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.primaryTextColor)
+
+                        Text(themeManager.currentTheme.displaySubtitle)
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 10) {
+                        // Mini Donut Swatch Circle showing active accent color
+                        ZStack {
+                            Circle()
+                                .fill(themeManager.accentColor)
+                                .frame(width: 26, height: 26)
+
+                            Circle()
+                                .fill(themeManager.cardBackgroundColor)
+                                .frame(width: 12, height: 12)
+
+                            Circle()
+                                .fill(themeManager.accentColor)
+                                .frame(width: 8, height: 8)
+                        }
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+                }
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(themeManager.cardBackgroundColor)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Theme: \(themeManager.currentTheme.rawValue)")
+        }
+    }
+
+    // MARK: - 3x3 Donut Swatch Grid Modal Overlay
+
+    private var themeSwatchDialogOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.68)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    showingThemeModal = false
+                }
+
+            VStack(alignment: .leading, spacing: 26) {
+                Text("Theme")
+                    .font(.system(size: 24, weight: .regular))
+                    .foregroundStyle(Color.white)
+                    .padding(.top, 2)
+
+                LazyVGrid(columns: swatchColumns, spacing: 22) {
+                    ForEach(AppThemePalette.allCases) { palette in
+                        let isSelected = themeManager.currentTheme == palette
+
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                themeManager.currentTheme = palette
+                            }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        } label: {
+                            ZStack {
+                                // Thick Outer Donut Ring
+                                Circle()
+                                    .fill(palette.accentColor)
+                                    .frame(width: 72, height: 72)
+
+                                // Dark Inner Center Cutout
+                                Circle()
+                                    .fill(Color(red: 0.075, green: 0.086, blue: 0.098))
+                                    .frame(width: 36, height: 36)
+
+                                // Concentric Inner Circle when Selected
+                                if isSelected {
+                                    Circle()
+                                        .fill(palette.accentColor)
+                                        .frame(width: 31, height: 31)
+                                }
+                            }
+                            .frame(width: 76, height: 76)
+                            .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(palette.rawValue)
+                    }
+                }
+                .padding(.horizontal, 4)
+
+                HStack {
+                    Spacer()
+
+                    Button {
+                        showingThemeModal = false
+                    } label: {
+                        Text("Done")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Color(red: 0.08, green: 0.10, blue: 0.14))
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 11)
+                            .background(
+                                Capsule()
+                                    .fill(themeManager.accentColor)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 4)
+            }
+            .padding(26)
+            .frame(maxWidth: 326)
+            .background(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(Color(red: 0.137, green: 0.149, blue: 0.165)) // #23262A
+                    .shadow(color: .black.opacity(0.65), radius: 24, y: 10)
+            )
+            .padding(.horizontal, 28)
+        }
+    }
+
+    // MARK: - 2. Units & Fasting Defaults
+
+    private func unitsAndFastingDefaultsSection(bindableTheme: Bindable<ThemeManager>) -> some View {
+        let standardOptions: [(id: String, title: String, subtitle: String, preset: FastingPreset?)] = [
+            ("Flexi", "Flexi (Open-ended)", "Counts upward along 0–24h milestones without a deadline", nil),
+            ("16:8", "16:8 LeanGains", "16h fast • 8h feeding window (Fat Burning)", FastingPreset.presets.first { $0.id == "16:8" }),
+            ("18:6", "18:6 Ketogenic", "18h fast • 6h feeding window (Ketosis)", FastingPreset.presets.first { $0.id == "18:6" }),
+            ("24:0", "OMAD (24h)", "24h one meal a day • Deep Ketosis & Autophagy", FastingPreset.presets.first { $0.id == "24:0" })
+        ]
+
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(title: "UNITS & FASTING DEFAULTS", icon: "slider.horizontal.3")
+
+            VStack(spacing: 16) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Weight Unit")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.primaryTextColor)
+                        Text("Used across Weight logs, charts, and Timer quick-log")
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+
+                    Spacer()
+
+                    Picker("Weight Unit", selection: bindableTheme.weightUnit) {
+                        ForEach(WeightUnit.allCases) { unit in
+                            Text(unit.rawValue.uppercased()).tag(unit)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 125)
+                }
+
+                Divider()
+                    .overlay(themeManager.borderColor)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Default Fasting Protocol")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(themeManager.primaryTextColor)
+
+                    ForEach(standardOptions, id: \.id) { option in
+                        let isSelected: Bool = {
+                            if option.id == "Flexi" {
+                                return timerManager.isFlexiMode
+                            }
+                            return !timerManager.isFlexiMode && timerManager.selectedPresetId == option.id
+                        }()
+
+                        Button {
+                            withAnimation(.snappy(duration: 0.25)) {
+                                if let preset = option.preset {
+                                    timerManager.applyPreset(preset)
+                                } else {
+                                    timerManager.enableFlexiMode()
+                                }
+                            }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(option.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(themeManager.primaryTextColor)
+                                    Text(option.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(themeManager.secondaryTextColor)
+                                }
+
+                                Spacer()
+
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.body.weight(.bold))
+                                        .foregroundStyle(themeManager.accentColor)
+                                } else {
+                                    Image(systemName: "circle")
+                                        .font(.body)
+                                        .foregroundStyle(themeManager.secondaryTextColor.opacity(0.4))
+                                }
+                            }
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(isSelected ? themeManager.secondarySurfaceColor : Color.clear)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(themeManager.cardBackgroundColor)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    // MARK: - 3. Milestone Notifications (UNUserNotificationCenter)
+
+    private func milestoneNotificationsSection(bindableTheme: Bindable<ThemeManager>) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(title: "MILESTONE NOTIFICATIONS", icon: "bell.badge.fill")
+
+            VStack(spacing: 14) {
+                Toggle(isOn: bindableTheme.zoneMilestoneAlertsEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Zone Milestone Alerts")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.primaryTextColor)
+                        Text("Receive local notifications when entering key metabolic stages")
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+                }
+                .tint(themeManager.accentColor)
+                .onChange(of: themeManager.zoneMilestoneAlertsEnabled) { _, enabled in
+                    if enabled {
+                        Task {
+                            let granted = await themeManager.requestNotificationPermission()
+                            themeManager.syncMilestoneNotifications(
+                                activeFastStartDate: timerManager.activeFastStartDate
+                            )
+                            if granted {
+                                triggerToast("Zone Milestone Alerts enabled")
+                            }
+                        }
+                    } else {
+                        themeManager.syncMilestoneNotifications(activeFastStartDate: nil)
+                    }
+                }
+
+                if themeManager.zoneMilestoneAlertsEnabled {
+                    Divider()
+                        .overlay(themeManager.borderColor)
+
+                    Toggle(isOn: bindableTheme.fatBurningAlert12hEnabled) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "flame.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(Color(red: 1.00, green: 0.58, blue: 0.24))
+                                .frame(width: 24)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Fat Burning (12h alert)")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(themeManager.primaryTextColor)
+                                Text("Notifies at 12 hours when lipolysis accelerates")
+                                    .font(.caption)
+                                    .foregroundStyle(themeManager.secondaryTextColor)
+                            }
+                        }
+                    }
+                    .tint(themeManager.accentColor)
+                    .onChange(of: themeManager.fatBurningAlert12hEnabled) { _, _ in
+                        themeManager.syncMilestoneNotifications(
+                            activeFastStartDate: timerManager.activeFastStartDate
+                        )
+                    }
+
+                    Toggle(isOn: bindableTheme.ketosisAlert18hEnabled) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "sparkles")
+                                .font(.subheadline)
+                                .foregroundStyle(Color(red: 0.98, green: 0.35, blue: 0.43))
+                                .frame(width: 24)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Ketosis (18h alert)")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(themeManager.primaryTextColor)
+                                Text("Notifies at 18 hours when deep ketosis begins")
+                                    .font(.caption)
+                                    .foregroundStyle(themeManager.secondaryTextColor)
+                            }
+                        }
+                    }
+                    .tint(themeManager.accentColor)
+                    .onChange(of: themeManager.ketosisAlert18hEnabled) { _, _ in
+                        themeManager.syncMilestoneNotifications(
+                            activeFastStartDate: timerManager.activeFastStartDate
+                        )
+                    }
+                }
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(themeManager.cardBackgroundColor)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    // MARK: - 4. Apple Health (HealthKit)
+
+    private func appleHealthSection(bindableTheme: Bindable<ThemeManager>) -> some View {
+        let isConnected = healthKitManager.isAuthorizedToWriteBodyMass
+
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(title: "APPLE HEALTH (HEALTHKIT)", icon: "heart.fill")
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.pink.opacity(0.16))
+                            .frame(width: 38, height: 38)
+                        Image(systemName: "heart.fill")
+                            .foregroundStyle(.pink)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Apple Health Sync")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.primaryTextColor)
+                        Text("HKQuantityType(.bodyMass) read & write")
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(isConnected ? Color.green : Color.orange)
+                            .frame(width: 7, height: 7)
+                        Text(isConnected ? "Connected" : "Disconnected")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(isConnected ? Color.green : Color.orange)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill((isConnected ? Color.green : Color.orange).opacity(0.14))
+                    )
+                }
+
+                Toggle(isOn: bindableTheme.syncHealthKitAutomatically) {
+                    Text("Auto-write logged weight to Apple Health")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(themeManager.secondaryTextColor)
+                }
+                .tint(themeManager.accentColor)
+
+                Divider()
+                    .overlay(themeManager.borderColor)
+
+                Button {
+                    Task {
+                        let granted = await healthKitManager.requestAuthorization()
+                        triggerToast(granted ? "Apple Health connected" : "HealthKit permissions updated")
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: "hand.raised.shield.fill")
+                            .foregroundStyle(themeManager.accentColor)
+                        Text("Manage Permissions")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.primaryTextColor)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(themeManager.cardBackgroundColor)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    // MARK: - 5. Data & Privacy
+
+    private var dataAndPrivacySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(title: "DATA & PRIVACY", icon: "externaldrive.fill.badge.checkmark")
+
+            VStack(spacing: 14) {
+                ShareLink(
+                    item: generateFullCSVExport(),
+                    preview: SharePreview("Fasting & Weight Data Export (CSV)")
+                ) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "square.and.arrow.up.fill")
+                            .font(.body)
+                            .foregroundStyle(themeManager.accentColor)
+                            .frame(width: 24)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Export All Data (CSV)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(themeManager.primaryTextColor)
+                            Text("Exports \(fastRecords.count) fasts and \(weightRecords.count) weight logs")
+                                .font(.caption)
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                        }
+
+                        Spacer()
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                Divider()
+                    .overlay(themeManager.borderColor)
+
+                Button(role: .destructive) {
+                    showingResetConfirmation = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "trash.fill")
+                            .font(.body)
+                            .foregroundStyle(.red)
+                            .frame(width: 24)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Reset All Local Data")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.red)
+                            Text("Permanently erase all SwiftData records on this device")
+                                .font(.caption)
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                        }
+
+                        Spacer()
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(themeManager.cardBackgroundColor)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    // MARK: - About Section
+
+    private var aboutFooterSection: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.shield.fill")
+                    .foregroundStyle(themeManager.accentColor)
+                Text("Version 1.0 • Local-First Architecture")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(themeManager.primaryTextColor)
+            }
+
+            Text("Zero Tracking • No Cloud Accounts • 100% On-Device SwiftData Storage")
+                .font(.caption2)
+                .foregroundStyle(themeManager.secondaryTextColor)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(themeManager.cardBackgroundColor.opacity(0.65))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                )
+        )
+    }
+
+    // MARK: - Helpers
+
+    private func sectionHeader(title: String, icon: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(themeManager.accentColor)
+            Text(title)
+                .font(.system(size: 11, weight: .bold))
+                .tracking(0.7)
+                .foregroundStyle(themeManager.secondaryTextColor)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func toastBanner(message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(themeManager.accentColor)
+            Text(message)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(themeManager.primaryTextColor)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(
+            Capsule()
+                .fill(themeManager.secondarySurfaceColor)
+                .overlay(
+                    Capsule()
+                        .strokeBorder(themeManager.accentColor.opacity(0.45), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+        )
+    }
+
+    private func triggerToast(_ text: String) {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        withAnimation(.spring(duration: 0.3)) {
+            toastMessage = text
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.4))
+            if toastMessage == text {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    toastMessage = nil
+                }
+            }
+        }
+    }
+
+    private func generateFullCSVExport() -> String {
+        let dateFormatter = DateFormatter()
+        dateFormatter.dateFormat = "yyyy-MM-dd"
+
+        let timeFormatter = DateFormatter()
+        timeFormatter.dateFormat = "yyyy-MM-dd HH:mm"
+
+        let calendar = Calendar.current
+        var lines: [String] = [
+            "Date,Start_Time,End_Time,Duration_Hours,Max_Zone,Weight_Kg"
+        ]
+
+        for fast in fastRecords where fast.endDate != nil {
+            let endDate = fast.endDate ?? .now
+            let dateCol = dateFormatter.string(from: endDate)
+            let startCol = timeFormatter.string(from: fast.startDate)
+            let endCol = timeFormatter.string(from: endDate)
+            let hoursCol = String(format: "%.2f", fast.durationHours)
+            let zoneCol = PeakFastZone.from(hours: fast.durationHours).csvLabel
+            let matchingWeight = weightRecords.first { w in
+                calendar.isDate(w.date, inSameDayAs: endDate) ||
+                calendar.isDate(w.date, inSameDayAs: fast.startDate)
+            }
+            let weightCol = matchingWeight.map { String(format: "%.1f", $0.weightKg) } ?? ""
+            lines.append("\(dateCol),\(startCol),\(endCol),\(hoursCol),\(zoneCol),\(weightCol)")
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    private func resetAllLocalSwiftData() {
+        timerManager.discardActiveFast()
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        try? modelContext.delete(model: FastRecord.self)
+        try? modelContext.delete(model: WeightRecord.self)
+        try? modelContext.save()
+        triggerToast("All local records erased")
+    }
+}
+
+#Preview("SettingsView") {
+    SettingsView()
+        .environment(TimerManager())
+        .environment(ThemeManager())
+        .environment(HealthKitManager())
+        .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)
+}
