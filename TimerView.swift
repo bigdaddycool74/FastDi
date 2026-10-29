@@ -611,16 +611,12 @@ struct TimerView: View {
     }
 }
 
+#if DEBUG
 #Preview("TimerView - Active Flexi Fast") {
-    let timerManager = TimerManager()
-    let themeManager = ThemeManager()
-    let healthKitManager = HealthKitManager()
-    timerManager.enableFlexiMode()
-    timerManager.startFast(startDate: Date.now.addingTimeInterval(-(14 * 3600 + 30 * 60 + 38)))
-
-    return TimerView()
-        .environment(timerManager)
-        .environment(themeManager)
-        .environment(healthKitManager)
+    TimerView()
+        .environment(TimerManager())
+        .environment(ThemeManager())
+        .environment(HealthKitManager())
         .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)
 }
+#endif

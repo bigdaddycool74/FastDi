@@ -880,8 +880,10 @@ struct HistoryView: View {
     }
 }
 
+#if DEBUG
 #Preview("HistoryView") {
     HistoryView()
         .environment(ThemeManager())
         .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)
 }
+#endif

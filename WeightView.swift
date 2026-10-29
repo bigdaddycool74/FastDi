@@ -1065,9 +1065,11 @@ struct WeightView: View {
     }
 }
 
+#if DEBUG
 #Preview("WeightView") {
     WeightView()
         .environment(ThemeManager())
         .environment(HealthKitManager())
         .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)
 }
+#endif

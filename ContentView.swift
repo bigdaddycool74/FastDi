@@ -52,6 +52,7 @@ struct ContentView: View {
     }
 }
 
+#if DEBUG
 #Preview {
     ContentView()
         .environment(TimerManager())
@@ -59,3 +60,4 @@ struct ContentView: View {
         .environment(HealthKitManager())
         .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)
 }
+#endif

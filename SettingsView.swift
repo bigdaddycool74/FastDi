@@ -35,9 +35,9 @@ struct SettingsView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 22) {
                         appearanceCompactSection
-                        unitsAndFastingDefaultsSection(bindableTheme: bindableTheme)
-                        milestoneNotificationsSection(bindableTheme: bindableTheme)
-                        appleHealthSection(bindableTheme: bindableTheme)
+                        unitsAndFastingDefaultsSection(bindableTheme: $bindableTheme)
+                        milestoneNotificationsSection(bindableTheme: $bindableTheme)
+                        appleHealthSection(bindableTheme: $bindableTheme)
                         dataAndPrivacySection
                         aboutFooterSection
                     }
@@ -707,6 +707,7 @@ struct SettingsView: View {
     }
 }
 
+#if DEBUG
 #Preview("SettingsView") {
     SettingsView()
         .environment(TimerManager())
@@ -714,3 +715,4 @@ struct SettingsView: View {
         .environment(HealthKitManager())
         .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)
 }
+#endif

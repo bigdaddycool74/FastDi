@@ -63,7 +63,11 @@ targets:
         CODE_SIGNING_REQUIRED: "NO"
         CODE_SIGNING_ALLOWED: "NO"
         AD_HOC_CODE_SIGNING_ALLOWED: "YES"
-        ENABLE_PREVIEWS: "YES"
+      configs:
+        Debug:
+          ENABLE_PREVIEWS: "YES"
+        Release:
+          ENABLE_PREVIEWS: "NO"
 
 schemes:
   FastDi:
