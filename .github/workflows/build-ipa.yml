@@ -20,11 +20,6 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode 15+ (iOS 17 SDK)
-        run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-
       - name: Install XcodeGen via Homebrew
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
@@ -35,42 +30,47 @@ jobs:
           fi
           xcodegen --version
 
-      - name: Generate Xcode Project (FastingApp.xcodeproj)
+      - name: Generate Xcode Project (FastDi.xcodeproj)
         run: |
-          xcodegen generate --spec project.yml
-          ls -la FastingApp.xcodeproj
+          xcodegen generate
+          test -d FastDi.xcodeproj
+          xcodebuild -list -project FastDi.xcodeproj
 
       - name: Build Unsigned Generic iOS App
         run: |
           xcodebuild build \
-            -project FastingApp.xcodeproj \
-            -scheme FastingApp \
-            -configuration Release \
+            -project FastDi.xcodeproj \
+            -scheme FastDi \
             -destination "generic/platform=iOS" \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
+            -configuration Release \
+            SYMROOT="$GITHUB_WORKSPACE/build" \
             CODE_SIGNING_ALLOWED=NO \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
 
-      - name: Package FastingApp.app into FastingApp.ipa
+      - name: Package FastDi.app into FastDi.ipa
         run: |
-          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/FastingApp.app"
+          APP_PATH="build/Release-iphoneos/FastDi.app"
           if [ ! -d "$APP_PATH" ]; then
-            echo "Error: Built application bundle not found at $APP_PATH"
+            APP_PATH=$(find build ~/Library/Developer/Xcode/DerivedData -name "FastDi.app" -path "*/Release-iphoneos/*" -type d | head -n 1)
+          fi
+
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "Error: Could not locate compiled FastDi.app"
             exit 1
           fi
 
-          rm -rf Payload FastingApp.ipa
+          echo "Packaging app bundle from: $APP_PATH"
+          rm -rf Payload FastDi.ipa
           mkdir -p Payload
-          cp -R "$APP_PATH" Payload/FastingApp.app
-          zip -r9 FastingApp.ipa Payload
-          ls -lh FastingApp.ipa
+          cp -R "$APP_PATH" Payload/FastDi.app
+          zip -r9 FastDi.ipa Payload
+          ls -lh FastDi.ipa
 
-      - name: Upload FastingApp.ipa Artifact
+      - name: Upload FastDi.ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FastingApp-Unsigned-IPA
-          path: FastingApp.ipa
+          name: FastDi-ipa
+          path: FastDi.ipa
           if-no-files-found: error
           retention-days: 30
