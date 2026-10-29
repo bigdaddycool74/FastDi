@@ -1,7 +1,7 @@
 name: FastDi
 
 options:
-  bundleIdPrefix: com.localfirst
+  bundleIdPrefix: com.bigdaddycool74
   xcodeVersion: "15.0"
   deploymentTarget:
     iOS: "17.0"
@@ -34,6 +34,11 @@ targets:
       - path: SettingsView.swift
       - path: Models
       - path: Managers
+      - path: FastDi/Assets.xcassets
+    dependencies:
+      - target: FastDiWidget
+        embed: true
+        codeSign: false
     info:
       path: Info.plist
       properties:
@@ -53,10 +58,47 @@ targets:
           - UIInterfaceOrientationPortrait
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.localfirst.fastdi
+        PRODUCT_BUNDLE_IDENTIFIER: com.bigdaddycool74.FastDi
         PRODUCT_NAME: FastDi
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+        AD_HOC_CODE_SIGNING_ALLOWED: "YES"
+      configs:
+        Debug:
+          ENABLE_PREVIEWS: "YES"
+        Release:
+          ENABLE_PREVIEWS: "NO"
+
+  FastDiWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: FastDiWidget
+    info:
+      path: FastDiWidget/Info.plist
+      properties:
+        CFBundleDisplayName: FastDiWidget
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundlePackageType: $(PRODUCT_BUNDLE_PACKAGE_TYPE)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bigdaddycool74.FastDi.FastDiWidget
+        PRODUCT_NAME: FastDiWidget
+        INFOPLIST_FILE: FastDiWidget/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        SKIP_INSTALL: "YES"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: "NO"
         CODE_SIGNING_ALLOWED: "NO"
@@ -72,3 +114,4 @@ schemes:
     build:
       targets:
         FastDi: all
+        FastDiWidget: all

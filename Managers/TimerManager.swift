@@ -1,6 +1,19 @@
 import Foundation
 import Observation
 import SwiftData
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
+
+/// Lightweight Codable payload shared with `FastDiWidget` via `UserDefaults(suiteName: "group.com.bigdaddycool74.FastDi")`.
+struct WidgetFastStatePayload: Codable {
+    let isFasting: Bool
+    let startDate: Date?
+    let goalHours: Double
+    let fastType: String
+    let currentStage: String
+    let stageColorHex: String
+}
 
 /// Minimal 3-tier metabolic zones displayed on the primary timer screen.
 enum MetabolicZoneStage: String, CaseIterable, Identifiable {
@@ -53,6 +66,8 @@ enum MetabolicZoneStage: String, CaseIterable, Identifiable {
 @Observable
 final class TimerManager {
     private enum StorageKeys {
+        static let appGroupSuiteName = "group.com.bigdaddycool74.FastDi"
+        static let widgetPayloadJSON = "fasting.widgetPayloadJSON"
         static let activeFastStartDate = "fasting.activeFastStartDate"
         static let targetFastHours = "fasting.targetFastHours"
         static let hasCustomTargetHours = "fasting.hasCustomTargetHours"
@@ -130,6 +145,7 @@ final class TimerManager {
         }
 
         startHeartbeat()
+        syncWidgetSharedState(reloadTimeline: false)
     }
 
     deinit {
@@ -219,6 +235,7 @@ final class TimerManager {
         now = .now
         activeFastStartDate = startDate
         startHeartbeat()
+        syncWidgetSharedState()
     }
 
     /// Switches to open-ended Flexi (No Goal) mode (`targetFastHours = nil`).
@@ -226,6 +243,7 @@ final class TimerManager {
         targetFastHours = nil
         selectedPresetId = "Flexi"
         targetFastZone = "Flexi"
+        syncWidgetSharedState()
     }
 
     /// Applies a fixed-hour fasting preset.
@@ -233,6 +251,7 @@ final class TimerManager {
         selectedPresetId = preset.id
         targetFastHours = preset.fastingHours
         targetFastZone = preset.targetZone.rawValue
+        syncWidgetSharedState()
     }
 
     /// Adjusts the start date of an active fast (e.g., if the user started fasting earlier).
@@ -240,6 +259,7 @@ final class TimerManager {
         guard isFasting else { return }
         activeFastStartDate = min(newDate, Date.now)
         now = .now
+        syncWidgetSharedState()
     }
 
     /// Ends the current fast, saves a `FastRecord` into SwiftData, and clears persisted active timer state.
@@ -269,6 +289,7 @@ final class TimerManager {
 
         activeFastStartDate = nil
         now = .now
+        syncWidgetSharedState()
         return record
     }
 
@@ -276,11 +297,86 @@ final class TimerManager {
     func discardActiveFast() {
         activeFastStartDate = nil
         now = .now
+        syncWidgetSharedState()
     }
 
     /// Refreshes `now` immediately (e.g., when returning from background).
     func refreshNow() {
         now = .now
+        syncWidgetSharedState()
+    }
+
+    // MARK: - Shared Widget State Sync (`group.com.bigdaddycool74.FastDi`)
+
+    /// Writes lightweight JSON and key-value state to `UserDefaults(suiteName: "group.com.bigdaddycool74.FastDi")`
+    /// and triggers `WidgetCenter.shared.reloadAllTimelines()`.
+    func syncWidgetSharedState(reloadTimeline: Bool = true) {
+        let stageInfo = Self.widgetStageMetadata(forElapsedHours: elapsedHours, isFasting: isFasting)
+        let resolvedGoalHours = targetFastHours ?? 0.0
+        let resolvedFastType: String = {
+            if isFlexiMode { return "Flexi" }
+            if selectedPresetId == "24:0" { return "OMAD" }
+            if !selectedPresetId.isEmpty { return selectedPresetId }
+            return "\(Int(resolvedGoalHours))h"
+        }()
+
+        let payload = WidgetFastStatePayload(
+            isFasting: isFasting,
+            startDate: activeFastStartDate,
+            goalHours: resolvedGoalHours,
+            fastType: resolvedFastType,
+            currentStage: stageInfo.title,
+            stageColorHex: stageInfo.colorHex
+        )
+
+        let targetStores: [UserDefaults] = [
+            UserDefaults(suiteName: StorageKeys.appGroupSuiteName),
+            defaults
+        ].compactMap { $0 }
+
+        let encodedData = try? JSONEncoder().encode(payload)
+
+        for store in targetStores {
+            store.set(payload.isFasting, forKey: "isFasting")
+            if let startDate = payload.startDate {
+                store.set(startDate.timeIntervalSince1970, forKey: "startDate")
+            } else {
+                store.removeObject(forKey: "startDate")
+            }
+            store.set(payload.goalHours, forKey: "goalHours")
+            store.set(payload.fastType, forKey: "fastType")
+            store.set(payload.currentStage, forKey: "currentStage")
+            store.set(payload.stageColorHex, forKey: "stageColorHex")
+            if let encodedData {
+                store.set(encodedData, forKey: StorageKeys.widgetPayloadJSON)
+            }
+        }
+
+        if reloadTimeline {
+            #if canImport(WidgetKit)
+            WidgetCenter.shared.reloadAllTimelines()
+            #endif
+        }
+    }
+
+    private static func widgetStageMetadata(forElapsedHours hours: Double, isFasting: Bool) -> (title: String, colorHex: String) {
+        guard isFasting else {
+            return ("Ready to Fast", "#9CA3AF")
+        }
+        switch hours {
+        case ..<4:
+            return ("Anabolic", "#38BDF8")
+        case 4..<12:
+            return ("Catabolic", "#F59E0B")
+        case 12..<18:
+            return ("Fat Burning", "#FF943D")
+        case 18..<21:
+            return ("Ketosis", "#F43F5E")
+        case 21..<24:
+            return ("Deep Ketosis", "#A855F7")
+        default:
+            return ("Autophagy", "#10B981")
+        }
     }
 
     // MARK: - Private Helpers
