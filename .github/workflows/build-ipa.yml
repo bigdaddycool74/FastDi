@@ -20,6 +20,17 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Select Xcode 16 (or Latest Installed Xcode)
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.0.app/Contents/Developer || sudo xcode-select -s /Applications/Xcode_16.app/Contents/Developer || true
+          if [ -z "$(xcodebuild -version 2>/dev/null | grep 'Xcode 16')" ]; then
+            LATEST_XCODE=$(ls -d /Applications/Xcode_16*.app /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
+            if [ -n "$LATEST_XCODE" ]; then
+              sudo xcode-select -s "$LATEST_XCODE/Contents/Developer" || true
+            fi
+          fi
+          xcodebuild -version
+
       - name: Install XcodeGen via Homebrew
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
@@ -34,6 +45,10 @@ jobs:
         run: |
           xcodegen generate
           test -d FastDi.xcodeproj
+          # Ensure pbxproj objectVersion is compatible if runner falls back to Xcode 15
+          if ! xcodebuild -version | grep -q "Xcode 16"; then
+            sed -i '' 's/objectVersion = 77;/objectVersion = 56;/g' FastDi.xcodeproj/project.pbxproj
+          fi
           xcodebuild -list -project FastDi.xcodeproj
 
       - name: Build Unsigned Generic iOS App
