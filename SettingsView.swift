@@ -37,8 +37,7 @@ struct SettingsView: View {
                         appearanceCompactSection
                         unitsAndFastingDefaultsSection(bindableTheme: $bindableTheme)
                         milestoneNotificationsSection(bindableTheme: $bindableTheme)
-                        appleHealthSection(bindableTheme: $bindableTheme)
-                        dataAndPrivacySection
+                        dataStorageAndPrivacySection
                         aboutFooterSection
                     }
                     .padding(.horizontal, 20)
@@ -426,29 +425,27 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - 4. Apple Health (HealthKit)
+    // MARK: - 4. Data Storage & Privacy (Standalone Local-First SwiftData)
 
-    private func appleHealthSection(bindableTheme: Bindable<ThemeManager>) -> some View {
-        let isConnected = healthKitManager.isAuthorizedToWriteBodyMass
-
-        return VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(title: "APPLE HEALTH (HEALTHKIT)", icon: "heart.fill")
+    private var dataStorageAndPrivacySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(title: "DATA STORAGE & PRIVACY", icon: "externaldrive.fill.badge.checkmark")
 
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
+                HStack(alignment: .center, spacing: 12) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.pink.opacity(0.16))
+                            .fill(themeManager.accentColor.opacity(0.16))
                             .frame(width: 38, height: 38)
-                        Image(systemName: "heart.fill")
-                            .foregroundStyle(.pink)
+                        Image(systemName: "checkmark.shield.fill")
+                            .foregroundStyle(themeManager.accentColor)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Apple Health Sync")
+                        Text("On-Device SwiftData")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(themeManager.primaryTextColor)
-                        Text("HKQuantityType(.bodyMass) read & write")
+                        Text("Standalone mode (\(healthKitManager.isStandalone ? "Active" : "Standard"))")
                             .font(.caption)
                             .foregroundStyle(themeManager.secondaryTextColor)
                     }
@@ -456,71 +453,29 @@ struct SettingsView: View {
                     Spacer()
 
                     HStack(spacing: 5) {
-                        Circle()
-                            .fill(isConnected ? Color.green : Color.orange)
-                            .frame(width: 7, height: 7)
-                        Text(isConnected ? "Connected" : "Disconnected")
+                        Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(isConnected ? Color.green : Color.orange)
+                            .foregroundStyle(Color.green)
+                        Text(healthKitManager.storageModeLabel)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color.green)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(
                         Capsule()
-                            .fill((isConnected ? Color.green : Color.orange).opacity(0.14))
+                            .fill(Color.green.opacity(0.14))
                     )
                 }
 
-                Toggle(isOn: bindableTheme.syncHealthKitAutomatically) {
-                    Text("Auto-write logged weight to Apple Health")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(themeManager.secondaryTextColor)
-                }
-                .tint(themeManager.accentColor)
+                Text(healthKitManager.statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(themeManager.secondaryTextColor)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Divider()
                     .overlay(themeManager.borderColor)
 
-                Button {
-                    Task {
-                        let granted = await healthKitManager.requestAuthorization()
-                        triggerToast(granted ? "Apple Health connected" : "HealthKit permissions updated")
-                    }
-                } label: {
-                    HStack {
-                        Image(systemName: "hand.raised.shield.fill")
-                            .foregroundStyle(themeManager.accentColor)
-                        Text("Manage Permissions")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(themeManager.primaryTextColor)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(themeManager.secondaryTextColor)
-                    }
-                    .padding(.vertical, 4)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(themeManager.cardBackgroundColor)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
-                    )
-            )
-        }
-    }
-
-    // MARK: - 5. Data & Privacy
-
-    private var dataAndPrivacySection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(title: "DATA & PRIVACY", icon: "externaldrive.fill.badge.checkmark")
-
-            VStack(spacing: 14) {
                 ShareLink(
                     item: generateFullCSVExport(),
                     preview: SharePreview("Fasting & Weight Data Export (CSV)")

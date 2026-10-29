@@ -126,10 +126,10 @@ struct WeightView: View {
                         .tracking(0.7)
                         .foregroundStyle(themeManager.secondaryTextColor)
 
-                    if healthKitManager.isAuthorizedToWriteBodyMass {
-                        Image(systemName: "heart.fill")
+                    if healthKitManager.isStandalone {
+                        Image(systemName: "checkmark.shield.fill")
                             .font(.system(size: 10))
-                            .foregroundStyle(.pink)
+                            .foregroundStyle(themeManager.accentColor)
                     }
                 }
 
@@ -970,14 +970,7 @@ struct WeightView: View {
         showingLogWeightSheet = false
 
         let formattedEntered = String(format: "%.1f %@", enteredValue, unit.rawValue)
-        if themeManager.syncHealthKitAutomatically {
-            triggerHapticAndToast("Saved \(formattedEntered) • Synced to Apple Health")
-            Task {
-                await healthKitManager.writeWeight(weightKg: weightKg, date: clampedDate)
-            }
-        } else {
-            triggerHapticAndToast("Saved \(formattedEntered)")
-        }
+        triggerHapticAndToast("Saved \(formattedEntered)")
     }
 
     private func triggerHapticAndToast(_ text: String) {

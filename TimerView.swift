@@ -532,11 +532,12 @@ struct TimerView: View {
                 }
 
                 Section {
-                    Toggle(
-                        "Sync with Apple Health",
-                        isOn: Bindable(themeManager).syncHealthKitAutomatically
+                    Label(
+                        "Saved directly to on-device SwiftData storage.",
+                        systemImage: "checkmark.shield.fill"
                     )
-                    .tint(themeManager.accentColor)
+                    .font(.caption)
+                    .foregroundStyle(themeManager.secondaryTextColor)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -557,7 +558,7 @@ struct TimerView: View {
                 }
             }
         }
-        .presentationDetents([.height(260)])
+        .presentationDetents([.height(250)])
         .preferredColorScheme(.dark)
     }
 
@@ -581,12 +582,6 @@ struct TimerView: View {
         let record = WeightRecord(date: .now, weightKg: weightKg)
         modelContext.insert(record)
         try? modelContext.save()
-
-        if themeManager.syncHealthKitAutomatically {
-            Task {
-                _ = await healthKitManager.saveWeight(weightKg: weightKg, date: .now)
-            }
-        }
         showingQuickWeightSheet = false
     }
 

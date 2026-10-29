@@ -51,8 +51,6 @@ targets:
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        NSHealthShareUsageDescription: "FastDi reads your body mass history from Apple Health to keep your weight trend chart in sync."
-        NSHealthUpdateUsageDescription: "FastDi writes your logged weight entries directly to Apple Health."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.localfirst.fastdi
