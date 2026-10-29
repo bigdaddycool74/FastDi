@@ -1,9 +1,15 @@
 import SwiftData
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import UserNotifications
 
 struct SettingsView: View {
+    private enum CSVImportKind {
+        case fasts
+        case weights
+    }
+
     @Environment(\.modelContext) private var modelContext
     @Environment(TimerManager.self) private var timerManager
     @Environment(ThemeManager.self) private var themeManager
@@ -17,6 +23,11 @@ struct SettingsView: View {
 
     @State private var showingThemeModal = false
     @State private var showingResetConfirmation = false
+    @State private var activeCSVImportKind: CSVImportKind?
+    @State private var showingCSVFileImporter = false
+    @State private var importAlertTitle = ""
+    @State private var importAlertMessage = ""
+    @State private var showingImportAlert = false
     @State private var toastMessage: String?
 
     private let swatchColumns: [GridItem] = Array(
@@ -75,6 +86,18 @@ struct SettingsView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This permanently removes \(fastRecords.count) fasts and \(weightRecords.count) weight entries stored on this device. This action cannot be undone.")
+            }
+            .fileImporter(
+                isPresented: $showingCSVFileImporter,
+                allowedContentTypes: [.commaSeparatedText, .plainText],
+                allowsMultipleSelection: false
+            ) { result in
+                handleCSVImport(result: result)
+            }
+            .alert(importAlertTitle, isPresented: $showingImportAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(importAlertMessage)
             }
         }
     }
@@ -476,6 +499,76 @@ struct SettingsView: View {
                 Divider()
                     .overlay(themeManager.borderColor)
 
+                // Import Data from CSV (Fasty format)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("IMPORT DATA FROM CSV")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(0.6)
+                        .foregroundStyle(themeManager.secondaryTextColor)
+
+                    Button {
+                        activeCSVImportKind = .fasts
+                        showingCSVFileImporter = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "square.and.arrow.down.fill")
+                                .font(.body)
+                                .foregroundStyle(themeManager.accentColor)
+                                .frame(width: 24)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Import Fasts CSV (Fasty format)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(themeManager.primaryTextColor)
+                                Text("Imports start_date, end_date, goal_in_sec with deduplication")
+                                    .font(.caption)
+                                    .foregroundStyle(themeManager.secondaryTextColor)
+                            }
+
+                            Spacer()
+
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider()
+                        .overlay(themeManager.borderColor)
+
+                    Button {
+                        activeCSVImportKind = .weights
+                        showingCSVFileImporter = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "scalemass.fill")
+                                .font(.body)
+                                .foregroundStyle(themeManager.accentColor)
+                                .frame(width: 24)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Import Weights CSV (Fasty format)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(themeManager.primaryTextColor)
+                                Text("Imports weight_in_kg, date with timestamp deduplication")
+                                    .font(.caption)
+                                    .foregroundStyle(themeManager.secondaryTextColor)
+                            }
+
+                            Spacer()
+
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Divider()
+                    .overlay(themeManager.borderColor)
+
                 ShareLink(
                     item: generateFullCSVExport(),
                     preview: SharePreview("Fasting & Weight Data Export (CSV)")
@@ -650,6 +743,54 @@ struct SettingsView: View {
         }
 
         return lines.joined(separator: "\n")
+    }
+
+    private func handleCSVImport(result: Result<[URL], Error>) {
+        guard let importKind = activeCSVImportKind else { return }
+
+        switch result {
+        case .failure(let error):
+            importAlertTitle = "CSV Import Failed"
+            importAlertMessage = error.localizedDescription
+            showingImportAlert = true
+
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let didAccess = url.startAccessingSecurityScopedResource()
+            defer {
+                if didAccess {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            do {
+                switch importKind {
+                case .fasts:
+                    let count = try CSVImporter.importFasts(from: url, context: modelContext)
+                    let summary = "Successfully imported \(count) fast\(count == 1 ? "" : "s")"
+                    triggerToast(summary)
+                    importAlertTitle = "Fasts Import Complete"
+                    importAlertMessage = count > 0
+                        ? "\(summary) into on-device SwiftData."
+                        : "No new fasts were imported (all records in this CSV already exist)."
+                    showingImportAlert = true
+
+                case .weights:
+                    let count = try CSVImporter.importWeights(from: url, context: modelContext)
+                    let summary = "Imported \(count) weight record\(count == 1 ? "" : "s")"
+                    triggerToast(summary)
+                    importAlertTitle = "Weights Import Complete"
+                    importAlertMessage = count > 0
+                        ? "\(summary) into on-device SwiftData."
+                        : "No new weight records were imported (all timestamps in this CSV already exist)."
+                    showingImportAlert = true
+                }
+            } catch {
+                importAlertTitle = "CSV Import Error"
+                importAlertMessage = error.localizedDescription
+                showingImportAlert = true
+            }
+        }
     }
 
     private func resetAllLocalSwiftData() {
