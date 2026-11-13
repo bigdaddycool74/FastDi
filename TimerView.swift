@@ -12,10 +12,11 @@ struct TimerView: View {
 
     @State private var showingStartDatePicker = false
     @State private var editedStartDate: Date = .now
+    @State private var showingEndDatePicker = false
+    @State private var editedEndDate: Date = .now
     @State private var showingGoalSheet = false
     @State private var showingQuickWeightSheet = false
     @State private var quickWeightInput: String = ""
-    @State private var showingEndFastConfirmation = false
 
     /// Open-top horseshoe arc span (leaves a symmetrical gap at top dead center).
     private let dialArcSpan: Double = 0.90
@@ -57,26 +58,14 @@ struct TimerView: View {
             .sheet(isPresented: $showingStartDatePicker) {
                 adjustStartTimeSheet
             }
+            .sheet(isPresented: $showingEndDatePicker) {
+                confirmEndFastSheet
+            }
             .sheet(isPresented: $showingGoalSheet) {
                 editGoalAndFlexiSheet
             }
             .sheet(isPresented: $showingQuickWeightSheet) {
                 quickLogWeightSheet
-            }
-            .confirmationDialog(
-                "End Current Fast?",
-                isPresented: $showingEndFastConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button("Complete & Save Fast") {
-                    _ = timerManager.stopFast(in: modelContext)
-                }
-                Button("Discard Without Saving", role: .destructive) {
-                    timerManager.discardActiveFast()
-                }
-                Button("Keep Fasting", role: .cancel) {}
-            } message: {
-                Text("Elapsed time: \(timerManager.formattedElapsedTime) (\(String(format: "%.1f", timerManager.elapsedHours))h)")
             }
         }
     }
@@ -348,7 +337,8 @@ struct TimerView: View {
         Group {
             if timerManager.isFasting {
                 Button {
-                    showingEndFastConfirmation = true
+                    editedEndDate = .now
+                    showingEndDatePicker = true
                 } label: {
                     Text("End Fast")
                         .font(.system(size: 17, weight: .bold))
@@ -454,6 +444,137 @@ struct TimerView: View {
         }
         .background(themeManager.cardBackgroundColor.ignoresSafeArea())
         .presentationDetents([.height(300)])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(28)
+        .preferredColorScheme(.dark)
+    }
+
+    private var confirmEndFastSheet: some View {
+        let startDate = timerManager.activeFastStartDate ?? Date.distantPast
+        let validEndDate = max(startDate, min(editedEndDate, Date()))
+        let durationSeconds = max(0, validEndDate.timeIntervalSince(startDate))
+        let durationHours = durationSeconds / 3600.0
+        let totalMinutes = Int(durationSeconds) / 60
+        let formattedDuration = "\(totalMinutes / 60)h \(totalMinutes % 60)m"
+        let achievedStage = MetabolicZoneStage.stage(forElapsedHours: durationHours)
+
+        return VStack(spacing: 0) {
+            // Custom Header Row: Cancel (✕), Title ("Confirm end time"), Confirm (✓)
+            HStack {
+                Button {
+                    showingEndDatePicker = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(themeManager.secondaryTextColor)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cancel")
+
+                Spacer()
+
+                Text("Confirm end time")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(themeManager.primaryTextColor)
+
+                Spacer()
+
+                Button {
+                    _ = timerManager.stopFast(in: modelContext, endDate: validEndDate)
+                    showingEndDatePicker = false
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(themeManager.accentColor)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Save and end fast")
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+
+            // Live Recalculated Duration & Achieved Zone Summary Bar
+            HStack(spacing: 10) {
+                Text("Duration: \(formattedDuration)")
+                    .font(.caption.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(themeManager.primaryTextColor)
+
+                Text("•")
+                    .foregroundStyle(themeManager.secondaryTextColor)
+
+                Text(achievedStage.rawValue)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(themeManager.accentColor)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(themeManager.secondarySurfaceColor)
+
+            // Native iOS Wheel DatePicker bounded between activeFastStartDate and Date()
+            DatePicker(
+                "Select end time",
+                selection: $editedEndDate,
+                in: startDate...Date(),
+                displayedComponents: [.date, .hourAndMinute]
+            )
+            .datePickerStyle(.wheel)
+            .labelsHidden()
+            .colorScheme(.dark)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+
+            // Primary Save Button + Optional Discard Button
+            VStack(spacing: 10) {
+                Button {
+                    _ = timerManager.stopFast(in: modelContext, endDate: validEndDate)
+                    showingEndDatePicker = false
+                } label: {
+                    Text("Save & End Fast (\(formattedDuration))")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Color.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            themeManager.accentColor,
+                                            themeManager.secondaryAccentColor
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Button(role: .destructive) {
+                    timerManager.discardActiveFast()
+                    showingEndDatePicker = false
+                } label: {
+                    Text("Discard Fast Without Saving")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.red.opacity(0.85))
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 16)
+
+            Spacer(minLength: 0)
+        }
+        .background(themeManager.cardBackgroundColor.ignoresSafeArea())
+        .presentationDetents([.height(410)])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(28)
         .preferredColorScheme(.dark)
