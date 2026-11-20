@@ -15,52 +15,116 @@ enum ConsistencySpan: Int, CaseIterable, Identifiable {
     }
 }
 
-/// Peak metabolic zone color coding for History consistency bars and badges.
-enum PeakFastZone: String, CaseIterable {
-    case digestion = "Digestion (0–12h)"
-    case fatBurning = "Fat Burning (12–18h)"
-    case ketosis = "Ketosis (18h+)"
+/// Structured peak metabolic phase color coding for Fasting consistency bars, monthly breakdowns, and cards:
+/// - Anabolic (0–4h)
+/// - Catabolic / Glycogen Shift (4–16h)
+/// - Fat Burning (16–24h)
+/// - Ketosis (24–72h)
+/// - Deep Ketosis (72h+)
+enum PeakFastZone: String, CaseIterable, Identifiable {
+    case anabolic = "Anabolic (0–4h)"
+    case catabolic = "Catabolic (4–16h)"
+    case fatBurning = "Fat Burning (16–24h)"
+    case ketosis = "Ketosis (24–72h)"
+    case deepKetosis = "Deep Ketosis (72h+)"
+
+    var id: String { rawValue }
+
+    var shortName: String {
+        switch self {
+        case .anabolic: return "Anabolic"
+        case .catabolic: return "Catabolic"
+        case .fatBurning: return "Fat Burning"
+        case .ketosis: return "Ketosis"
+        case .deepKetosis: return "Deep Ketosis"
+        }
+    }
 
     var badgeText: String {
         switch self {
-        case .digestion: return "Digestion 0–12h"
-        case .fatBurning: return "Fat Burning 12–18h"
-        case .ketosis: return "Ketosis 18h+"
+        case .anabolic: return "Anabolic 0–4h"
+        case .catabolic: return "Catabolic 4–16h"
+        case .fatBurning: return "Fat Burning 16–24h"
+        case .ketosis: return "Ketosis 24–72h"
+        case .deepKetosis: return "Deep Ketosis 72h+"
         }
     }
 
     var csvLabel: String {
         switch self {
-        case .digestion: return "Digestion (0-12h)"
-        case .fatBurning: return "Fat Burning (12-18h)"
-        case .ketosis: return "Ketosis (18h+)"
+        case .anabolic: return "Anabolic (0-4h)"
+        case .catabolic: return "Catabolic (4-16h)"
+        case .fatBurning: return "Fat Burning (16-24h)"
+        case .ketosis: return "Ketosis (24-72h)"
+        case .deepKetosis: return "Deep Ketosis (72h+)"
         }
     }
 
-    /// Zone color specification:
-    /// - Digestion (0–12h): Muted Amber
-    /// - Fat Burning (12–18h): Bright Orange
-    /// - Ketosis (18h+): Vivid Coral
     var color: Color {
         switch self {
-        case .digestion:
-            return Color(red: 0.85, green: 0.65, blue: 0.32) // Muted Amber (#D9A652)
+        case .anabolic:
+            return Color(red: 0.22, green: 0.74, blue: 0.97) // Sky Blue (#38BDF8)
+        case .catabolic:
+            return Color(red: 0.96, green: 0.62, blue: 0.04) // Solar Amber (#F59E0B)
         case .fatBurning:
             return Color(red: 1.00, green: 0.58, blue: 0.24) // Bright Orange (#FF943D)
         case .ketosis:
             return Color(red: 0.98, green: 0.35, blue: 0.43) // Vivid Coral (#FA596E)
+        case .deepKetosis:
+            return Color(red: 0.66, green: 0.33, blue: 0.97) // Neon Violet (#A855F7)
         }
     }
 
     static func from(hours: Double) -> PeakFastZone {
         switch hours {
-        case ..<12:
-            return .digestion
-        case 12..<18:
+        case ..<4:
+            return .anabolic
+        case 4..<16:
+            return .catabolic
+        case 16..<24:
             return .fatBurning
-        default:
+        case 24..<72:
             return .ketosis
+        default:
+            return .deepKetosis
         }
+    }
+}
+
+/// Represents a monthly group of completed fasts (sorted newest month first, e.g., "November 2026").
+struct MonthlyFastSummaryGroup: Identifiable {
+    let id: String // "yyyy-MM"
+    let title: String // "MMMM yyyy"
+    let records: [FastRecord]
+
+    var fastCount: Int {
+        records.count
+    }
+
+    var totalHours: Double {
+        records.reduce(0.0) { $0 + $1.durationHours }
+    }
+
+    var averageHours: Double {
+        guard !records.isEmpty else { return 0.0 }
+        return totalHours / Double(records.count)
+    }
+
+    var longestHours: Double {
+        records.map(\.durationHours).max() ?? 0.0
+    }
+
+    var shortestHours: Double {
+        records.map(\.durationHours).min() ?? 0.0
+    }
+
+    var reached16hCount: Int {
+        records.filter { $0.durationHours >= 16.0 }.count
+    }
+
+    var completionRate16hPercent: Int {
+        guard !records.isEmpty else { return 0 }
+        return Int((Double(reached16hCount) / Double(records.count) * 100.0).rounded())
     }
 }
 
@@ -76,6 +140,9 @@ struct HistoryView: View {
 
     @State private var consistencySpan: ConsistencySpan = .fourteenDays
 
+    // Selected Month ID for the "More" Detailed Monthly Sheet
+    @State private var selectedMonthIdForDetail: String?
+
     // Manual Entry & Tap-to-Edit Sheet State
     @State private var showingFastEditorSheet = false
     @State private var editingRecord: FastRecord?
@@ -90,6 +157,11 @@ struct HistoryView: View {
         fastRecords.filter { $0.endDate != nil }
     }
 
+    /// Monthly summary groups sorted newest month first (e.g. November 2026, October 2026, ...).
+    private var monthlyGroups: [MonthlyFastSummaryGroup] {
+        buildMonthlyGroups()
+    }
+
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
@@ -101,7 +173,7 @@ struct HistoryView: View {
                         topHeaderBar
                         statsOverviewRow
                         fastingConsistencyCard
-                        chronologicalFastSections
+                        monthlySummaryCardsSection
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 10)
@@ -116,17 +188,28 @@ struct HistoryView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(
+                isPresented: Binding(
+                    get: { selectedMonthIdForDetail != nil },
+                    set: { if !$0 { selectedMonthIdForDetail = nil } }
+                )
+            ) {
+                if let monthId = selectedMonthIdForDetail,
+                   let activeGroup = monthlyGroups.first(where: { $0.id == monthId }) {
+                    monthlyDetailModalView(for: activeGroup)
+                }
+            }
             .sheet(isPresented: $showingFastEditorSheet) {
                 fastEditorModalSheet
             }
         }
     }
 
-    // MARK: - 1. Top Header & Action Buttons ("+ Log Fast" & "Export CSV")
+    // MARK: - 1. Top Header ("Fasting") & Action Buttons ("+ Log Fast" & "Export CSV")
 
     private var topHeaderBar: some View {
         HStack(alignment: .center, spacing: 10) {
-            Text("History")
+            Text("Fasting")
                 .font(.system(size: 28, weight: .bold, design: .rounded))
                 .foregroundStyle(themeManager.primaryTextColor)
 
@@ -188,7 +271,7 @@ struct HistoryView: View {
         }
     }
 
-    // MARK: - High-Level Metric Summary Cards
+    // MARK: - High-Level All-Time Metric Summary Cards
 
     private var statsOverviewRow: some View {
         let count = completedFastRecords.count
@@ -248,7 +331,7 @@ struct HistoryView: View {
         )
     }
 
-    // MARK: - 2. Fasting Consistency Bar (7D / 14D Colored by Peak Zone)
+    // MARK: - 2. Fasting Consistency Bar (7D / 14D Colored by Peak Phase)
 
     private var fastingConsistencyCard: some View {
         let days = consistencyDaySlots(count: consistencySpan.rawValue)
@@ -259,7 +342,7 @@ struct HistoryView: View {
                     Text("Fasting Consistency")
                         .font(.headline)
                         .foregroundStyle(themeManager.primaryTextColor)
-                    Text("Daily fast duration colored by peak metabolic zone")
+                    Text("Daily fast duration colored by peak fasting phase")
                         .font(.caption)
                         .foregroundStyle(themeManager.secondaryTextColor)
                 }
@@ -318,11 +401,15 @@ struct HistoryView: View {
             }
             .padding(.top, 4)
 
-            // Peak Zone Color Legend
-            HStack(spacing: 14) {
-                legendDot(color: PeakFastZone.digestion.color, text: "0–12h Digestion")
-                legendDot(color: PeakFastZone.fatBurning.color, text: "12–18h Fat Burn")
-                legendDot(color: PeakFastZone.ketosis.color, text: "18h+ Ketosis")
+            // Peak Phase Color Legend
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    legendDot(color: PeakFastZone.anabolic.color, text: "0–4h Anabolic")
+                    legendDot(color: PeakFastZone.catabolic.color, text: "4–16h Catabolic")
+                    legendDot(color: PeakFastZone.fatBurning.color, text: "16–24h Fat Burn")
+                    legendDot(color: PeakFastZone.ketosis.color, text: "24–72h Ketosis")
+                    legendDot(color: PeakFastZone.deepKetosis.color, text: "72h+ Deep")
+                }
             }
             .padding(.top, 2)
         }
@@ -348,13 +435,25 @@ struct HistoryView: View {
         }
     }
 
-    // MARK: - 3. Chronological Fast Cards (Grouped by Month / Week)
+    // MARK: - 3. Monthly Summary Cards (Newest Month First + "More" Button)
 
-    private var chronologicalFastSections: some View {
-        let grouped = groupedFastSections()
+    private var monthlySummaryCardsSection: some View {
+        let groups = monthlyGroups
 
-        return VStack(alignment: .leading, spacing: 20) {
-            if grouped.isEmpty {
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Monthly Summaries")
+                        .font(.headline)
+                        .foregroundStyle(themeManager.primaryTextColor)
+                    Text("\(groups.count) month\(groups.count == 1 ? "" : "s") logged • Tap 'More' for full details")
+                        .font(.caption)
+                        .foregroundStyle(themeManager.secondaryTextColor)
+                }
+                Spacer()
+            }
+
+            if groups.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "clock.badge.checkmark")
                         .font(.largeTitle)
@@ -362,7 +461,7 @@ struct HistoryView: View {
                     Text("No completed fasts yet.")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(themeManager.primaryTextColor)
-                    Text("Complete an active timer or tap '+ Log Fast' above to add past fasts.")
+                    Text("Complete an active timer, import a Fasts.csv file in Settings, or tap '+ Log Fast' above.")
                         .font(.caption)
                         .foregroundStyle(themeManager.secondaryTextColor)
                         .multilineTextAlignment(.center)
@@ -378,38 +477,256 @@ struct HistoryView: View {
                         )
                 )
             } else {
-                ForEach(grouped, id: \.title) { section in
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text(section.title.uppercased())
-                                .font(.system(size: 11, weight: .bold))
-                                .tracking(0.7)
-                                .foregroundStyle(themeManager.secondaryTextColor)
-                            Spacer()
-                            Text("\(section.records.count) fast\(section.records.count == 1 ? "" : "s")")
-                                .font(.caption2)
-                                .foregroundStyle(themeManager.secondaryTextColor)
-                        }
-                        .padding(.horizontal, 4)
+                ForEach(groups) { group in
+                    monthlySummaryCard(for: group)
+                }
+            }
+        }
+    }
 
-                        ForEach(section.records) { record in
-                            fastHistoryCard(for: record)
-                                .contextMenu {
-                                    Button {
-                                        openEditFastSheet(for: record)
-                                    } label: {
-                                        Label("Edit Fast Times", systemImage: "pencil")
-                                    }
-                                    Button(role: .destructive) {
-                                        deleteFastRecord(record)
-                                    } label: {
-                                        Label("Delete Fast", systemImage: "trash")
-                                    }
-                                }
+    private func monthlySummaryCard(for group: MonthlyFastSummaryGroup) -> some View {
+        Button {
+            selectedMonthIdForDetail = group.id
+        } label: {
+            VStack(alignment: .leading, spacing: 14) {
+                // Header Row: Month Title (e.g., "November 2026") & "More" Button
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(group.title)
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .foregroundStyle(themeManager.primaryTextColor)
+
+                        Text(String(format: "%.1fh total fasting time • %d%% reached 16h+", group.totalHours, group.completionRate16hPercent))
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 4) {
+                        Text("More")
+                            .font(.caption.weight(.bold))
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule()
+                            .fill(themeManager.secondarySurfaceColor)
+                    )
+                    .foregroundStyle(themeManager.accentColor)
+                }
+
+                // 3-Column Key Monthly Metrics: Fasts, Average Duration, Longest Fast
+                HStack(spacing: 10) {
+                    monthlyMetricBox(
+                        label: "FASTS",
+                        value: "\(group.fastCount)"
+                    )
+                    monthlyMetricBox(
+                        label: "AVERAGE",
+                        value: String(format: "%.1fh", group.averageHours)
+                    )
+                    monthlyMetricBox(
+                        label: "LONGEST",
+                        value: String(format: "%.1fh", group.longestHours)
+                    )
+                }
+
+                // Stacked Peak Phase Distribution Bar for the Month
+                GeometryReader { geo in
+                    let total = max(1, group.fastCount)
+                    HStack(spacing: 3) {
+                        ForEach(PeakFastZone.allCases) { zone in
+                            let zoneCount = group.records.filter {
+                                PeakFastZone.from(hours: $0.durationHours) == zone
+                            }.count
+                            if zoneCount > 0 {
+                                Capsule()
+                                    .fill(zone.color)
+                                    .frame(
+                                        width: max(6, (geo.size.width - 12) * CGFloat(zoneCount) / CGFloat(total)),
+                                        height: 6
+                                    )
+                            }
                         }
                     }
                 }
+                .frame(height: 6)
             }
+            .padding(18)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(themeManager.cardBackgroundColor)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func monthlyMetricBox(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.6)
+                .foregroundStyle(themeManager.secondaryTextColor)
+
+            Text(value)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(themeManager.primaryTextColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(themeManager.secondarySurfaceColor)
+        )
+    }
+
+    // MARK: - 4. Detailed Monthly View ("More" Sheet with Full Stats & Month's Fasts)
+
+    private func monthlyDetailModalView(for group: MonthlyFastSummaryGroup) -> some View {
+        NavigationStack {
+            ZStack {
+                themeManager.backgroundColor
+                    .ignoresSafeArea()
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        // Full Monthly Statistics Grid
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("MONTHLY STATISTICS")
+                                .font(.system(size: 11, weight: .bold))
+                                .tracking(0.7)
+                                .foregroundStyle(themeManager.secondaryTextColor)
+
+                            HStack(spacing: 10) {
+                                monthlyMetricBox(label: "TOTAL FASTS", value: "\(group.fastCount)")
+                                monthlyMetricBox(label: "TOTAL HOURS", value: String(format: "%.1fh", group.totalHours))
+                                monthlyMetricBox(label: "16H+ RATE", value: "\(group.completionRate16hPercent)%")
+                            }
+
+                            HStack(spacing: 10) {
+                                monthlyMetricBox(label: "AVERAGE", value: String(format: "%.1fh", group.averageHours))
+                                monthlyMetricBox(label: "LONGEST", value: String(format: "%.1fh", group.longestHours))
+                                monthlyMetricBox(label: "SHORTEST", value: String(format: "%.1fh", group.shortestHours))
+                            }
+                        }
+                        .padding(16)
+                        .background(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .fill(themeManager.cardBackgroundColor)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                                )
+                        )
+
+                        // Peak Phase Breakdown Card
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("PEAK PHASE BREAKDOWN")
+                                .font(.system(size: 11, weight: .bold))
+                                .tracking(0.7)
+                                .foregroundStyle(themeManager.secondaryTextColor)
+
+                            ForEach(PeakFastZone.allCases) { zone in
+                                let count = group.records.filter {
+                                    PeakFastZone.from(hours: $0.durationHours) == zone
+                                }.count
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(zone.color)
+                                        .frame(width: 8, height: 8)
+                                    Text(zone.rawValue)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(themeManager.primaryTextColor)
+                                    Spacer()
+                                    Text("\(count) fast\(count == 1 ? "" : "s")")
+                                        .font(.caption.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(count > 0 ? zone.color : themeManager.secondaryTextColor)
+                                }
+                            }
+                        }
+                        .padding(16)
+                        .background(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .fill(themeManager.cardBackgroundColor)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                                )
+                        )
+
+                        // Complete Chronological List of Fasts for this Month
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("ALL FASTS IN \(group.title.uppercased())")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .tracking(0.7)
+                                    .foregroundStyle(themeManager.secondaryTextColor)
+                                Spacer()
+                                Text("Tap any card to edit")
+                                    .font(.caption2)
+                                    .foregroundStyle(themeManager.secondaryTextColor)
+                            }
+                            .padding(.horizontal, 4)
+
+                            ForEach(group.records) { record in
+                                fastHistoryCard(for: record)
+                                    .contextMenu {
+                                        Button {
+                                            openEditFastSheet(for: record)
+                                        } label: {
+                                            Label("Edit Fast Times", systemImage: "pencil")
+                                        }
+                                        Button(role: .destructive) {
+                                            deleteFastRecord(record)
+                                        } label: {
+                                            Label("Delete Fast", systemImage: "trash")
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 32)
+                }
+            }
+            .navigationTitle(group.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(themeManager.backgroundColor, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        openCreateFastSheet()
+                    } label: {
+                        Label("Log Fast", systemImage: "plus")
+                            .font(.caption.weight(.bold))
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        selectedMonthIdForDetail = nil
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(themeManager.accentColor)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $showingFastEditorSheet) {
+            fastEditorModalSheet
         }
     }
 
@@ -422,7 +739,7 @@ struct HistoryView: View {
             openEditFastSheet(for: record)
         } label: {
             VStack(alignment: .leading, spacing: 10) {
-                // Top Row: Date Header & Peak Zone Pill Badge
+                // Top Row: Date Header & Peak Phase Pill Badge
                 HStack(alignment: .center) {
                     Text(formatRelativeCardDateHeader(endDate))
                         .font(.caption.weight(.semibold))
@@ -469,7 +786,7 @@ struct HistoryView: View {
                     }
                 }
 
-                // Bottom Row: Start → End Timestamps & Swipe/Delete Action
+                // Bottom Row: Start → End Timestamps & Edit/Delete Action
                 HStack {
                     Text(
                         "\(record.startDate.formatted(date: .omitted, time: .shortened)) → \(endDate.formatted(date: .omitted, time: .shortened))"
@@ -508,7 +825,7 @@ struct HistoryView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - 4. Manual Fast Entry & Edit Sheet (Dual Wheel DatePickers)
+    // MARK: - 5. Manual Fast Entry & Edit Sheet (Dual Wheel DatePickers)
 
     private var fastEditorModalSheet: some View {
         let isValidWindow = draftEndDate > draftStartDate
@@ -662,7 +979,7 @@ struct HistoryView: View {
         .preferredColorScheme(.dark)
     }
 
-    // MARK: - 5. CSV Export Engine
+    // MARK: - 6. CSV Export Engine
 
     /// Formats all completed SwiftData `FastRecord` entries into:
     /// `Date,Start_Time,End_Time,Duration_Hours,Max_Zone,Weight_Kg`
@@ -720,41 +1037,39 @@ struct HistoryView: View {
         )
     }
 
-    // MARK: - Data Grouping & Lookup Helpers
+    // MARK: - Monthly Grouping & Lookup Helpers
 
-    private struct FastSectionGroup {
-        let title: String
-        let records: [FastRecord]
-    }
+    private func buildMonthlyGroups() -> [MonthlyFastSummaryGroup] {
+        let idFormatter = DateFormatter()
+        idFormatter.locale = Locale(identifier: "en_US_POSIX")
+        idFormatter.dateFormat = "yyyy-MM"
 
-    private func groupedFastSections() -> [FastSectionGroup] {
-        let calendar = Calendar.current
-        let now = Date.now
-        let startOfThisWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
+        let titleFormatter = DateFormatter()
+        titleFormatter.dateFormat = "MMMM yyyy"
 
-        let monthFormatter = DateFormatter()
-        monthFormatter.dateFormat = "MMMM yyyy"
-
-        var buckets: [String: [FastRecord]] = [:]
-        var orderedKeys: [String] = []
+        var buckets: [String: (title: String, records: [FastRecord])] = [:]
 
         for record in completedFastRecords {
             let refDate = record.endDate ?? record.startDate
-            let key: String
-            if refDate >= startOfThisWeek {
-                key = "This Week"
-            } else {
-                key = monthFormatter.string(from: refDate)
-            }
+            let key = idFormatter.string(from: refDate)
             if buckets[key] == nil {
-                orderedKeys.append(key)
-                buckets[key] = []
+                buckets[key] = (title: titleFormatter.string(from: refDate), records: [])
             }
-            buckets[key]?.append(record)
+            buckets[key]?.records.append(record)
         }
 
-        return orderedKeys.map { key in
-            FastSectionGroup(title: key, records: buckets[key] ?? [])
+        // Sort keys descending so newest month is always first ("2026-11", "2026-10", ...)
+        let sortedKeys = buckets.keys.sorted(by: >)
+        return sortedKeys.compactMap { key in
+            guard let entry = buckets[key] else { return nil }
+            let sortedRecords = entry.records.sorted {
+                ($0.endDate ?? $0.startDate) > ($1.endDate ?? $1.startDate)
+            }
+            return MonthlyFastSummaryGroup(
+                id: key,
+                title: entry.title,
+                records: sortedRecords
+            )
         }
     }
 
@@ -799,7 +1114,7 @@ struct HistoryView: View {
     private func formatRelativeCardDateHeader(_ date: Date) -> String {
         let calendar = Calendar.current
         let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d"
+        formatter.dateFormat = "MMM d, yyyy"
 
         if calendar.isDateInToday(date) {
             return "Today, \(formatter.string(from: date))"
@@ -807,7 +1122,7 @@ struct HistoryView: View {
             return "Yesterday, \(formatter.string(from: date))"
         } else {
             let fullFormatter = DateFormatter()
-            fullFormatter.dateFormat = "EEE, MMM d"
+            fullFormatter.dateFormat = "EEE, MMM d, yyyy"
             return fullFormatter.string(from: date)
         }
     }

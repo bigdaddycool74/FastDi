@@ -1,13 +1,18 @@
 import Foundation
 import SwiftData
 
-/// Represents a biological fasting stage reached at specific hour thresholds.
+/// Represents a structured biological fasting phase reached at specific hour thresholds:
+/// - Anabolic (0–4h)
+/// - Catabolic / Glycogen Shift (4–16h)
+/// - Fat Burning (16–24h)
+/// - Ketosis (24–72h)
+/// - Deep Ketosis (72h+)
 enum FastingZone: String, CaseIterable, Codable, Identifiable {
     case anabolic = "Anabolic (0–4h)"
-    case catabolic = "Catabolic (4–12h)"
-    case fatBurning = "Fat Burning (12–18h)"
-    case ketosis = "Ketosis (18–24h)"
-    case deepAutophagy = "Autophagy (24h+)"
+    case catabolic = "Catabolic / Glycogen Shift (4–16h)"
+    case fatBurning = "Fat Burning (16–24h)"
+    case ketosis = "Ketosis (24–72h)"
+    case deepAutophagy = "Deep Ketosis (72h+)"
 
     var id: String { rawValue }
 
@@ -17,7 +22,17 @@ enum FastingZone: String, CaseIterable, Codable, Identifiable {
         case .catabolic: return "Catabolic"
         case .fatBurning: return "Fat Burning"
         case .ketosis: return "Ketosis"
-        case .deepAutophagy: return "Autophagy"
+        case .deepAutophagy: return "Deep Ketosis"
+        }
+    }
+
+    var hourRangeLabel: String {
+        switch self {
+        case .anabolic: return "0–4h"
+        case .catabolic: return "4–16h"
+        case .fatBurning: return "16–24h"
+        case .ketosis: return "24–72h"
+        case .deepAutophagy: return "72h+"
         }
     }
 
@@ -25,19 +40,19 @@ enum FastingZone: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .anabolic: return 0
         case .catabolic: return 4
-        case .fatBurning: return 12
-        case .ketosis: return 18
-        case .deepAutophagy: return 24
+        case .fatBurning: return 16
+        case .ketosis: return 24
+        case .deepAutophagy: return 72
         }
     }
 
     var targetHours: Double {
         switch self {
         case .anabolic: return 4
-        case .catabolic: return 12
-        case .fatBurning: return 16
-        case .ketosis: return 20
-        case .deepAutophagy: return 24
+        case .catabolic: return 16
+        case .fatBurning: return 24
+        case .ketosis: return 48
+        case .deepAutophagy: return 72
         }
     }
 
@@ -46,23 +61,23 @@ enum FastingZone: String, CaseIterable, Codable, Identifiable {
         case .anabolic:
             return "Digestion & nutrient absorption underway; insulin remains elevated."
         case .catabolic:
-            return "Blood sugar stabilizes and glycogen reserves begin depleting."
+            return "Insulin drops; liver glycogen depletes and the body shifts toward stored energy."
         case .fatBurning:
-            return "Liver glycogen is low; body shifts primarily to lipolysis and ketone production."
+            return "Liver glycogen is low; lipolysis and fat oxidation accelerate alongside early autophagy."
         case .ketosis:
-            return "Deep ketone utilization for brain and muscle energy with heightened mental clarity."
+            return "Ketone bodies become the primary energy source for brain and muscle tissue."
         case .deepAutophagy:
-            return "Cellular recycling and damaged protein clearance peak alongside growth hormone surge."
+            return "Peak ketogenesis, mental clarity, and sustained cellular renewal."
         }
     }
 
     var systemIcon: String {
         switch self {
-        case .anabolic: return "fork.knife.circle.fill"
-        case .catabolic: return "bolt.circle.fill"
-        case .fatBurning: return "flame.circle.fill"
+        case .anabolic: return "fork.knife"
+        case .catabolic: return "bolt.fill"
+        case .fatBurning: return "flame.fill"
         case .ketosis: return "sparkles"
-        case .deepAutophagy: return "leaf.circle.fill"
+        case .deepAutophagy: return "brain.head.profile"
         }
     }
 
@@ -70,11 +85,11 @@ enum FastingZone: String, CaseIterable, Codable, Identifiable {
         switch hours {
         case ..<4:
             return .anabolic
-        case 4..<12:
+        case 4..<16:
             return .catabolic
-        case 12..<18:
+        case 16..<24:
             return .fatBurning
-        case 18..<24:
+        case 24..<72:
             return .ketosis
         default:
             return .deepAutophagy
@@ -91,11 +106,12 @@ struct FastingPreset: Identifiable, Hashable {
     let targetZone: FastingZone
 
     static let presets: [FastingPreset] = [
-        FastingPreset(id: "14:10", title: "14:10 Circadian", fastingHours: 14, eatingHours: 10, .fatBurning),
+        FastingPreset(id: "14:10", title: "14:10 Circadian", fastingHours: 14, eatingHours: 10, .catabolic),
         FastingPreset(id: "16:8", title: "16:8 LeanGains", fastingHours: 16, eatingHours: 8, .fatBurning),
-        FastingPreset(id: "18:6", title: "18:6 Ketogenic", fastingHours: 18, eatingHours: 6, .ketosis),
-        FastingPreset(id: "20:4", title: "20:4 Warrior", fastingHours: 20, eatingHours: 4, .ketosis),
-        FastingPreset(id: "24:0", title: "24h OMAD / Autophagy", fastingHours: 24, eatingHours: 0, .deepAutophagy)
+        FastingPreset(id: "18:6", title: "18:6 Fat Burn", fastingHours: 18, eatingHours: 6, .fatBurning),
+        FastingPreset(id: "20:4", title: "20:4 Warrior", fastingHours: 20, eatingHours: 4, .fatBurning),
+        FastingPreset(id: "24:0", title: "24h OMAD / Ketosis", fastingHours: 24, eatingHours: 0, .ketosis),
+        FastingPreset(id: "72:0", title: "72h Deep Ketosis", fastingHours: 72, eatingHours: 0, .deepAutophagy)
     ]
 
     init(id: String, title: String, fastingHours: Double, eatingHours: Double, _ targetZone: FastingZone) {
@@ -145,7 +161,7 @@ final class FastRecord {
         FastingZone.zone(forElapsedHours: durationHours)
     }
 
-    /// Human-readable formatted duration (`HH:MM:SS` or `Xh Ym`).
+    /// Human-readable formatted duration (`Xh Ym`).
     var formattedDurationShort: String {
         let totalMinutes = Int(durationSeconds) / 60
         let hours = totalMinutes / 60

@@ -20,7 +20,7 @@ struct ContentView: View {
             TimerView()
                 .tabItem {
                     Label(
-                        timerManager.isFasting ? "Fasting" : "Timer",
+                        "Timer",
                         systemImage: timerManager.isFasting ? "flame.fill" : "timer"
                     )
                 }
@@ -34,7 +34,7 @@ struct ContentView: View {
 
             HistoryView()
                 .tabItem {
-                    Label("History", systemImage: "clock.arrow.circlepath")
+                    Label("Fasting", systemImage: "clock.arrow.circlepath")
                 }
                 .tag(AppTab.history)
 

@@ -111,7 +111,7 @@ struct FastDiWidgetProvider: TimelineProvider {
         }
 
         // Exact metabolic stage transition hours relative to startDate
-        let milestoneHours: [Double] = [4, 12, 18, 21, 24]
+        let milestoneHours: [Double] = [4, 16, 24, 72]
         for hour in milestoneHours {
             let milestoneDate = startDate.addingTimeInterval(hour * 3600.0)
             if milestoneDate > now {
@@ -196,16 +196,14 @@ struct FastDiWidgetProvider: TimelineProvider {
         switch hours {
         case ..<4:
             return ("Anabolic", "#38BDF8")
-        case 4..<12:
+        case 4..<16:
             return ("Catabolic", "#F59E0B")
-        case 12..<18:
+        case 16..<24:
             return ("Fat Burning", "#FF943D")
-        case 18..<21:
+        case 24..<72:
             return ("Ketosis", "#F43F5E")
-        case 21..<24:
-            return ("Deep Ketosis", "#A855F7")
         default:
-            return ("Autophagy", "#10B981")
+            return ("Deep Ketosis", "#A855F7")
         }
     }
 }

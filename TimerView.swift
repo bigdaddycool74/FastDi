@@ -17,11 +17,13 @@ struct TimerView: View {
     @State private var showingGoalSheet = false
     @State private var showingQuickWeightSheet = false
     @State private var quickWeightInput: String = ""
+    @State private var inspectedMilestone: RingPhaseMilestone?
 
     /// Open-top horseshoe arc span (leaves a symmetrical gap at top dead center).
     private let dialArcSpan: Double = 0.90
     private let dialRotationDegrees: Double = -72.0
     private let dialLineWidth: CGFloat = 28.0
+    private let dialRadius: CGFloat = 140.0
 
     var body: some View {
         NavigationStack {
@@ -44,9 +46,9 @@ struct TimerView: View {
                     startedAndGoalSection
                         .padding(.horizontal, 28)
 
-                    metabolicZonesMinimalSection
+                    activePhaseCompactCard
                         .padding(.horizontal, 24)
-                        .padding(.top, 22)
+                        .padding(.top, 18)
 
                     Spacer(minLength: 20)
 
@@ -134,7 +136,7 @@ struct TimerView: View {
         }
     }
 
-    // MARK: - Central Circular Dial
+    // MARK: - Central Circular Dial with Milestone Phase Icons Along the Ring
 
     private var centralDialView: some View {
         ZStack {
@@ -147,7 +149,7 @@ struct TimerView: View {
                 )
                 .rotationEffect(.degrees(dialRotationDegrees))
 
-            // Active gradient arc (tracks 0–24h metabolic milestones in Flexi mode, or targetFastHours in Goal mode)
+            // Active gradient arc synchronized with the phase milestone icons
             Circle()
                 .trim(from: 0, to: dialArcSpan * timerManager.progress)
                 .stroke(
@@ -165,35 +167,139 @@ struct TimerView: View {
                 .rotationEffect(.degrees(dialRotationDegrees))
                 .animation(.easeInOut(duration: 0.35), value: timerManager.progress)
 
-            // Center Stack: Zone Title, Optional Goal %, and HH:MM:SS Counter
+            // Phase & Autophagy Milestone Icons Positioned Along the Circular Ring
+            ForEach(RingPhaseMilestone.allMilestones) { milestone in
+                ringMilestoneNode(for: milestone)
+            }
+
+            // Center Stack: Active Phase Title, Optional Goal %, and HH:MM:SS Counter
             VStack(spacing: 6) {
-                Text(
-                    timerManager.isFasting
-                        ? timerManager.activeMetabolicStage.rawValue
-                        : (timerManager.isFlexiMode ? "Flexi Fast" : "Ready to Fast")
-                )
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(themeManager.accentColor)
+                HStack(spacing: 5) {
+                    Image(
+                        systemName: timerManager.isFasting
+                            ? timerManager.activeMetabolicStage.systemIcon
+                            : "sparkles"
+                    )
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(themeManager.accentColor)
+
+                    Text(
+                        timerManager.isFasting
+                            ? timerManager.activeMetabolicStage.shortTitle
+                            : (timerManager.isFlexiMode ? "Flexi Fast" : "Ready to Fast")
+                    )
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+                }
 
                 // Only display percentage label when a fixed hour target is set
                 if let pct = timerManager.elapsedPercentage {
                     Text("Elapsed Time \(pct)%")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(themeManager.secondaryTextColor)
+                } else if timerManager.isFasting {
+                    Text(timerManager.activeMetabolicStage.hourRangeLabel)
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(themeManager.secondaryTextColor)
                 }
 
                 Text(timerManager.formattedElapsedTime)
-                    .font(.system(size: 46, weight: .regular))
+                    .font(.system(size: 44, weight: .regular))
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.72)
+                    .minimumScaleFactor(0.70)
                     .foregroundStyle(themeManager.primaryTextColor)
                     .contentTransition(.numericText())
                     .padding(.top, 2)
+
+                if timerManager.hasReachedAutophagyMilestone {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.3.trianglepath")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("Autophagy Active")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundStyle(Color(red: 0.06, green: 0.73, blue: 0.51))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule()
+                            .fill(Color(red: 0.06, green: 0.73, blue: 0.51).opacity(0.16))
+                    )
+                    .padding(.top, 2)
+                }
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 34)
         }
         .frame(width: 280, height: 280)
+        .padding(14)
+    }
+
+    private func ringMilestoneNode(for milestone: RingPhaseMilestone) -> some View {
+        let angleDegrees = dialRotationDegrees + (360.0 * dialArcSpan * milestone.ringFraction)
+        let angleRadians = angleDegrees * .pi / 180.0
+        let xOffset = dialRadius * CGFloat(cos(angleRadians))
+        let yOffset = dialRadius * CGFloat(sin(angleRadians))
+
+        let isReached = timerManager.isFasting && timerManager.elapsedHours >= milestone.thresholdHours
+        let isCurrentlyInspected = inspectedMilestone?.id == milestone.id
+        let isCurrentActiveStage: Bool = {
+            guard timerManager.isFasting else { return false }
+            if milestone.isAutophagyMilestone {
+                return timerManager.elapsedHours >= 16.0 && timerManager.elapsedHours < 24.0
+            }
+            return timerManager.activeMetabolicStage.minimumHours == milestone.thresholdHours
+        }()
+
+        let highlightColor: Color = milestone.isAutophagyMilestone
+            ? Color(red: 0.06, green: 0.73, blue: 0.51)
+            : themeManager.accentColor
+
+        return Button {
+            withAnimation(.snappy(duration: 0.22)) {
+                if inspectedMilestone?.id == milestone.id {
+                    inspectedMilestone = nil
+                } else {
+                    inspectedMilestone = milestone
+                }
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(
+                        isReached
+                            ? (milestone.isAutophagyMilestone
+                                ? Color(red: 0.05, green: 0.24, blue: 0.18)
+                                : Color.black.opacity(0.82))
+                            : themeManager.cardBackgroundColor
+                    )
+                    .frame(width: 26, height: 26)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                isCurrentlyInspected || isCurrentActiveStage
+                                    ? Color.white
+                                    : (isReached ? highlightColor : Color.white.opacity(0.18)),
+                                lineWidth: (isCurrentlyInspected || isCurrentActiveStage) ? 2.0 : 1.2
+                            )
+                    )
+                    .shadow(
+                        color: isReached ? highlightColor.opacity(0.55) : .clear,
+                        radius: isCurrentActiveStage ? 6 : 3
+                    )
+
+                Image(systemName: milestone.systemIcon)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(
+                        isReached
+                            ? (milestone.isAutophagyMilestone ? Color(red: 0.20, green: 0.92, blue: 0.68) : Color.white)
+                            : themeManager.secondaryTextColor.opacity(0.55)
+                    )
+            }
+        }
+        .buttonStyle(.plain)
+        .offset(x: xOffset, y: yOffset)
+        .accessibilityLabel("\(milestone.title) (\(milestone.hourRangeLabel))")
     }
 
     // MARK: - Bottom Info Section (Centered STARTED in Flexi Mode, Two Columns in Goal Mode)
@@ -267,68 +373,144 @@ struct TimerView: View {
         .animation(.snappy(duration: 0.25), value: timerManager.isFlexiMode)
     }
 
-    // MARK: - Minimal Metabolic Zones Indicator (0–12h, 12–18h, 18h+)
+    // MARK: - Compact Active Phase & Ring Milestone Inspector Card (No Tall Vertical List)
 
-    private var metabolicZonesMinimalSection: some View {
-        VStack(spacing: 8) {
-            ForEach(MetabolicZoneStage.allCases) { stage in
-                let isActive = timerManager.isFasting && timerManager.activeMetabolicStage == stage
-                let isCompletedStage = timerManager.isFasting && timerManager.elapsedHours >= stage.minimumHours && !isActive
+    private var activePhaseCompactCard: some View {
+        let activeMilestone: RingPhaseMilestone = {
+            if let inspectedMilestone {
+                return inspectedMilestone
+            }
+            let currentMinHours = timerManager.activeMetabolicStage.minimumHours
+            return RingPhaseMilestone.allMilestones.first {
+                !$0.isAutophagyMilestone && $0.thresholdHours == currentMinHours
+            } ?? RingPhaseMilestone.allMilestones[0]
+        }()
 
-                HStack(spacing: 10) {
+        let isReached = timerManager.isFasting && timerManager.elapsedHours >= activeMilestone.thresholdHours
+        let accent = activeMilestone.isAutophagyMilestone
+            ? Color(red: 0.06, green: 0.73, blue: 0.51)
+            : themeManager.accentColor
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                ZStack {
                     Circle()
-                        .fill(
-                            isActive
-                                ? themeManager.accentColor
-                                : (isCompletedStage ? themeManager.secondaryAccentColor : themeManager.secondaryTextColor.opacity(0.35))
-                        )
-                        .frame(width: 7, height: 7)
+                        .fill(accent.opacity(0.18))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: activeMilestone.systemIcon)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(accent)
+                }
 
-                    Text(stage.hourRangeLabel)
-                        .font(.system(size: 12, weight: .bold).monospacedDigit())
-                        .foregroundStyle(
-                            isActive ? themeManager.accentColor : themeManager.secondaryTextColor
-                        )
-                        .frame(width: 48, alignment: .leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(activeMilestone.title)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(themeManager.primaryTextColor)
 
-                    Text(stage.rawValue)
-                        .font(.system(size: 13, weight: isActive ? .semibold : .regular))
-                        .foregroundStyle(
-                            isActive ? themeManager.primaryTextColor : themeManager.secondaryTextColor
-                        )
-
-                    Spacer()
-
-                    if isActive {
-                        Text("ACTIVE")
-                            .font(.system(size: 10, weight: .bold))
-                            .tracking(0.5)
+                        Text(activeMilestone.hourRangeLabel)
+                            .font(.system(size: 11, weight: .bold).monospacedDigit())
+                            .foregroundStyle(accent)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(
                                 Capsule()
-                                    .fill(themeManager.accentColor.opacity(0.18))
+                                    .fill(accent.opacity(0.16))
                             )
-                            .foregroundStyle(themeManager.accentColor)
                     }
+
+                    Text(activeMilestone.description)
+                        .font(.system(size: 11))
+                        .foregroundStyle(themeManager.secondaryTextColor)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(isActive ? themeManager.cardBackgroundColor : Color.clear)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(
-                                    isActive ? themeManager.accentColor.opacity(0.45) : Color.clear,
-                                    lineWidth: 1
+
+                Spacer(minLength: 4)
+
+                if inspectedMilestone != nil {
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            inspectedMilestone = nil
+                        }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+                    .buttonStyle(.plain)
+                } else if isReached {
+                    Text("ACTIVE")
+                        .font(.system(size: 9, weight: .bold))
+                        .tracking(0.5)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule()
+                                .fill(accent.opacity(0.18))
+                        )
+                        .foregroundStyle(accent)
+                }
+            }
+
+            // Compact Horizontal Milestone Legend Strip (Tap any icon on the ring or strip to inspect)
+            HStack(spacing: 6) {
+                ForEach(RingPhaseMilestone.allMilestones) { item in
+                    let itemReached = timerManager.isFasting && timerManager.elapsedHours >= item.thresholdHours
+                    let itemSelected = activeMilestone.id == item.id
+                    let itemColor = item.isAutophagyMilestone
+                        ? Color(red: 0.06, green: 0.73, blue: 0.51)
+                        : themeManager.accentColor
+
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            inspectedMilestone = (inspectedMilestone?.id == item.id) ? nil : item
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: item.systemIcon)
+                                .font(.system(size: 9, weight: .bold))
+                            Text(item.shortBadge)
+                                .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    itemSelected
+                                        ? itemColor.opacity(0.24)
+                                        : (itemReached ? itemColor.opacity(0.12) : themeManager.secondarySurfaceColor)
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            itemSelected ? itemColor : Color.clear,
+                                            lineWidth: 1
+                                        )
                                 )
                         )
-                )
-                .opacity(isActive ? 1.0 : (timerManager.isFasting ? 0.45 : 0.6))
-                .animation(.easeInOut(duration: 0.25), value: isActive)
+                        .foregroundStyle(
+                            itemSelected || itemReached
+                                ? (item.isAutophagyMilestone ? Color(red: 0.20, green: 0.92, blue: 0.68) : themeManager.primaryTextColor)
+                                : themeManager.secondaryTextColor.opacity(0.7)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(themeManager.cardBackgroundColor)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - Primary Start / End Fast Pill Button

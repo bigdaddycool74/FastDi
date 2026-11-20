@@ -688,14 +688,21 @@ struct SettingsView: View {
     private var aboutFooterSection: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "lock.shield.fill")
+                Image(systemName: "checkmark.seal.fill")
                     .foregroundStyle(themeManager.accentColor)
-                Text("Version 1.0 • Local-First Architecture")
+                Text(AppBuildInfo.fullDisplayString)
                     .font(.caption.weight(.bold))
+                    .monospacedDigit()
                     .foregroundStyle(themeManager.primaryTextColor)
             }
 
-            Text("Zero Tracking • No Cloud Accounts • 100% On-Device SwiftData Storage")
+            Text("Build \(AppBuildInfo.buildNumber) (\(AppBuildInfo.buildTimestampISO)) • Local-First SwiftData Architecture")
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(themeManager.accentColor.opacity(0.9))
+                .multilineTextAlignment(.center)
+
+            Text("Zero Tracking • No Cloud Accounts • 100% On-Device Storage")
                 .font(.caption2)
                 .foregroundStyle(themeManager.secondaryTextColor)
                 .multilineTextAlignment(.center)

@@ -15,19 +15,38 @@ struct WidgetFastStatePayload: Codable {
     let stageColorHex: String
 }
 
-/// Minimal 3-tier metabolic zones displayed on the primary timer screen.
+/// Structured 5-tier metabolic phases displayed on the primary timer screen:
+/// - 0–4h: Anabolic
+/// - 4–16h: Catabolic / Glycogen Shift
+/// - 16–24h: Fat Burning
+/// - 24–72h: Ketosis
+/// - 72h+: Deep Ketosis
 enum MetabolicZoneStage: String, CaseIterable, Identifiable {
-    case anabolicDigestion = "Anabolic / Digestion"
+    case anabolicDigestion = "Anabolic"
+    case catabolicGlycogen = "Catabolic / Glycogen Shift"
     case fatBurning = "Fat Burning"
     case ketosis = "Ketosis"
+    case deepKetosis = "Deep Ketosis"
 
     var id: String { rawValue }
 
+    var shortTitle: String {
+        switch self {
+        case .anabolicDigestion: return "Anabolic"
+        case .catabolicGlycogen: return "Catabolic"
+        case .fatBurning: return "Fat Burning"
+        case .ketosis: return "Ketosis"
+        case .deepKetosis: return "Deep Ketosis"
+        }
+    }
+
     var hourRangeLabel: String {
         switch self {
-        case .anabolicDigestion: return "0–12h"
-        case .fatBurning: return "12–18h"
-        case .ketosis: return "18h+"
+        case .anabolicDigestion: return "0–4h"
+        case .catabolicGlycogen: return "4–16h"
+        case .fatBurning: return "16–24h"
+        case .ketosis: return "24–72h"
+        case .deepKetosis: return "72h+"
         }
     }
 
@@ -38,28 +57,160 @@ enum MetabolicZoneStage: String, CaseIterable, Identifiable {
     var minimumHours: Double {
         switch self {
         case .anabolicDigestion: return 0
-        case .fatBurning: return 12
-        case .ketosis: return 18
+        case .catabolicGlycogen: return 4
+        case .fatBurning: return 16
+        case .ketosis: return 24
+        case .deepKetosis: return 72
         }
     }
 
     var systemIcon: String {
         switch self {
         case .anabolicDigestion: return "fork.knife"
+        case .catabolicGlycogen: return "bolt.fill"
         case .fatBurning: return "flame.fill"
         case .ketosis: return "sparkles"
+        case .deepKetosis: return "brain.head.profile"
+        }
+    }
+
+    var summaryDescription: String {
+        switch self {
+        case .anabolicDigestion:
+            return "Digestion & nutrient absorption underway; insulin remains elevated."
+        case .catabolicGlycogen:
+            return "Insulin drops; liver glycogen depletes as your body shifts toward fat stores."
+        case .fatBurning:
+            return "Glycogen reserves are low; lipolysis and fat oxidation accelerate rapidly."
+        case .ketosis:
+            return "Ketone bodies become a primary fuel source for brain and muscle tissue."
+        case .deepKetosis:
+            return "Peak ketogenesis, heightened mental clarity, and deep metabolic efficiency."
         }
     }
 
     static func stage(forElapsedHours hours: Double) -> MetabolicZoneStage {
         switch hours {
-        case ..<12:
+        case ..<4:
             return .anabolicDigestion
-        case 12..<18:
+        case 4..<16:
+            return .catabolicGlycogen
+        case 16..<24:
             return .fatBurning
-        default:
+        case 24..<72:
             return .ketosis
+        default:
+            return .deepKetosis
         }
+    }
+}
+
+/// Represents a phase or biological milestone icon positioned along the circular timer progress ring.
+struct RingPhaseMilestone: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let shortBadge: String
+    let hourRangeLabel: String
+    let thresholdHours: Double
+    /// Normalized position (`0.0 ... 1.0`) along the open-top horseshoe ring arc.
+    let ringFraction: Double
+    let systemIcon: String
+    let description: String
+    let isAutophagyMilestone: Bool
+
+    static let allMilestones: [RingPhaseMilestone] = [
+        RingPhaseMilestone(
+            id: "anabolic",
+            title: "Anabolic Phase",
+            shortBadge: "0h",
+            hourRangeLabel: "0–4h",
+            thresholdHours: 0,
+            ringFraction: 0.02,
+            systemIcon: "fork.knife",
+            description: "Digestion & nutrient absorption underway; insulin remains elevated.",
+            isAutophagyMilestone: false
+        ),
+        RingPhaseMilestone(
+            id: "catabolic",
+            title: "Catabolic / Glycogen Shift",
+            shortBadge: "4h",
+            hourRangeLabel: "4–16h",
+            thresholdHours: 4,
+            ringFraction: 0.22,
+            systemIcon: "bolt.fill",
+            description: "Blood sugar stabilizes, insulin drops, and liver glycogen reserves begin depleting.",
+            isAutophagyMilestone: false
+        ),
+        RingPhaseMilestone(
+            id: "fatBurning",
+            title: "Fat Burning",
+            shortBadge: "16h",
+            hourRangeLabel: "16–24h",
+            thresholdHours: 16,
+            ringFraction: 0.46,
+            systemIcon: "flame.fill",
+            description: "Liver glycogen is depleted; body shifts primarily to lipolysis and fat oxidation.",
+            isAutophagyMilestone: false
+        ),
+        RingPhaseMilestone(
+            id: "autophagy",
+            title: "Autophagy Milestone",
+            shortBadge: "16–24h+",
+            hourRangeLabel: "~16h–24h+",
+            thresholdHours: 18,
+            ringFraction: 0.62,
+            systemIcon: "arrow.3.trianglepath",
+            description: "Cellular recycling & damaged protein clearance ramp up (~16–24h+). Note: Exact human timing varies by individual, activity level, and metabolic state.",
+            isAutophagyMilestone: true
+        ),
+        RingPhaseMilestone(
+            id: "ketosis",
+            title: "Ketosis",
+            shortBadge: "24h",
+            hourRangeLabel: "24–72h",
+            thresholdHours: 24,
+            ringFraction: 0.78,
+            systemIcon: "sparkles",
+            description: "Sustained ketone body production fuels brain and muscle energy with heightened mental clarity.",
+            isAutophagyMilestone: false
+        ),
+        RingPhaseMilestone(
+            id: "deepKetosis",
+            title: "Deep Ketosis",
+            shortBadge: "72h+",
+            hourRangeLabel: "72h+",
+            thresholdHours: 72,
+            ringFraction: 0.96,
+            systemIcon: "brain.head.profile",
+            description: "Peak ketogenesis, deep cellular renewal, and maximal metabolic efficiency.",
+            isAutophagyMilestone: false
+        )
+    ]
+
+    /// Computes normalized ring progress (`0.0 ... 1.0`) piecewise-linearly across the milestone thresholds
+    /// so the glowing progress arc physically reaches each icon on the ring at its exact hour mark.
+    static func ringProgress(forElapsedHours hours: Double) -> Double {
+        guard hours > 0 else { return 0.0 }
+        let anchors: [(hour: Double, fraction: Double)] = [
+            (0.0, 0.02),
+            (4.0, 0.22),
+            (16.0, 0.46),
+            (18.0, 0.62),
+            (24.0, 0.78),
+            (72.0, 0.96),
+            (96.0, 1.00)
+        ]
+
+        for idx in 0..<(anchors.count - 1) {
+            let start = anchors[idx]
+            let end = anchors[idx + 1]
+            if hours <= end.hour {
+                let spanHours = max(0.001, end.hour - start.hour)
+                let localProgress = (hours - start.hour) / spanHours
+                return start.fraction + localProgress * (end.fraction - start.fraction)
+            }
+        }
+        return 1.0
     }
 }
 
@@ -183,14 +334,10 @@ final class TimerManager {
         elapsedTime / 3600.0
     }
 
-    /// Normalized ring progress between `0.0` and `1.0`.
-    /// - In Flexi mode (`targetFastHours == nil`): tracks progression across the 0–24h metabolic milestone cycle.
-    /// - In Goal mode (`targetFastHours != nil`): tracks progression toward the selected target hour deadline.
+    /// Normalized ring progress between `0.0` and `1.0` aligned with the circular phase milestone icons.
     var progress: Double {
         guard isFasting else { return 0 }
-        let denominatorHours = targetFastHours ?? Self.flexiMetabolicCycleHours
-        let denominatorSeconds = max(3600.0, denominatorHours * 3600.0)
-        return min(1.0, max(0.0, elapsedTime / denominatorSeconds))
+        return RingPhaseMilestone.ringProgress(forElapsedHours: elapsedHours)
     }
 
     /// Whole-number percentage toward a fixed target goal, or `nil` in Flexi mode.
@@ -210,9 +357,14 @@ final class TimerManager {
         return startDate.addingTimeInterval(targetFastHours * 3600.0)
     }
 
-    /// Active 3-tier metabolic stage (`0–12h: Anabolic / Digestion`, `12–18h: Fat Burning`, `18h+: Ketosis`).
+    /// Active 5-tier metabolic stage (`0–4h Anabolic`, `4–16h Catabolic / Glycogen Shift`, `16–24h Fat Burning`, `24–72h Ketosis`, `72h+ Deep Ketosis`).
     var activeMetabolicStage: MetabolicZoneStage {
         MetabolicZoneStage.stage(forElapsedHours: elapsedHours)
+    }
+
+    /// Whether the user has entered the Autophagy milestone window (~16h+).
+    var hasReachedAutophagyMilestone: Bool {
+        isFasting && elapsedHours >= 16.0
     }
 
     /// Detailed 5-tier zone for historical analytics compatibility.
@@ -273,8 +425,8 @@ final class TimerManager {
         if let targetFastHours {
             completed = elapsedHoursAtEnd >= targetFastHours
         } else {
-            // In Flexi mode, reaching the 12h Fat Burning threshold counts as a completed fast
-            completed = elapsedHoursAtEnd >= MetabolicZoneStage.fatBurning.minimumHours
+            // In Flexi mode, reaching the 16h Fat Burning threshold (or 12h+ fast) counts as a completed fast
+            completed = elapsedHoursAtEnd >= 12.0
         }
 
         let achievedStage = MetabolicZoneStage.stage(forElapsedHours: elapsedHoursAtEnd)
@@ -282,7 +434,7 @@ final class TimerManager {
             startDate: startDate,
             endDate: finalEndDate,
             isCompleted: completed,
-            targetZone: isFlexiMode ? "Flexi • \(achievedStage.rawValue)" : targetFastZone
+            targetZone: isFlexiMode ? "Flexi • \(achievedStage.shortTitle)" : targetFastZone
         )
         context.insert(record)
         try? context.save()
@@ -366,16 +518,14 @@ final class TimerManager {
         switch hours {
         case ..<4:
             return ("Anabolic", "#38BDF8")
-        case 4..<12:
+        case 4..<16:
             return ("Catabolic", "#F59E0B")
-        case 12..<18:
+        case 16..<24:
             return ("Fat Burning", "#FF943D")
-        case 18..<21:
+        case 24..<72:
             return ("Ketosis", "#F43F5E")
-        case 21..<24:
-            return ("Deep Ketosis", "#A855F7")
         default:
-            return ("Autophagy", "#10B981")
+            return ("Deep Ketosis", "#A855F7")
         }
     }
 

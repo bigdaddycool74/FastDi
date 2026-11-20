@@ -49,6 +49,9 @@ struct WeightView: View {
     @State private var goalWholeWeight: Int = 70
     @State private var goalTenthsWeight: Int = 0
 
+    // Full Weight History Sheet State
+    @State private var showingFullHistorySheet = false
+
     // Toast Notification State
     @State private var toastMessage: String?
 
@@ -106,6 +109,9 @@ struct WeightView: View {
             }
             .sheet(isPresented: $showingEditGoalSheet) {
                 editGoalWheelSheet
+            }
+            .sheet(isPresented: $showingFullHistorySheet) {
+                WeightFullHistoryView()
             }
         }
     }
@@ -496,6 +502,7 @@ struct WeightView: View {
         let unit = themeManager.weightUnit
         let goalValue = unit.fromKilograms(themeManager.goalWeightKg)
         let records = filteredChartRecords
+        let yDomain = goalAnchoredYDomain(for: records, goalValue: goalValue, unit: unit)
 
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -508,6 +515,10 @@ struct WeightView: View {
                         .foregroundStyle(themeManager.secondaryTextColor)
                 }
                 Spacer()
+                Text(String(format: "Scale %.0f–%.0f %@", yDomain.lowerBound, yDomain.upperBound, unit.rawValue))
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(themeManager.secondaryTextColor)
             }
 
             // Period Selector Pill Tabs (7D, 30D, 90D, 180D, 1Y, All)
@@ -569,7 +580,8 @@ struct WeightView: View {
 
                         AreaMark(
                             x: .value("Date", record.date),
-                            y: .value("Weight", yVal)
+                            yStart: .value("Baseline", yDomain.lowerBound),
+                            yEnd: .value("Weight", yVal)
                         )
                         .interpolationMethod(.catmullRom)
                         .foregroundStyle(
@@ -599,7 +611,7 @@ struct WeightView: View {
                         .symbolSize(32)
                     }
                 }
-                .chartYScale(domain: .automatic(includesZero: false))
+                .chartYScale(domain: yDomain)
                 .frame(height: 220)
             }
         }
@@ -614,63 +626,131 @@ struct WeightView: View {
         )
     }
 
-    // MARK: - Logged Entries History List (Newest First for Display)
+    /// Dynamically anchors the Y-axis around `goalValue` and `minLogged ... maxLogged`
+    /// (`min(goalWeight - 2, minLogged - 1)` to `max(goalWeight + 1, maxLogged + 1)` in kg, or equivalent in lbs)
+    /// so the Y-axis never starts at 0 and the goal line is always visible.
+    private func goalAnchoredYDomain(
+        for records: [WeightRecord],
+        goalValue: Double,
+        unit: WeightUnit
+    ) -> ClosedRange<Double> {
+        let values = records.map { $0.weight(in: unit) }
+        let minLogged = values.min() ?? goalValue
+        let maxLogged = values.max() ?? goalValue
+
+        let goalPad = unit == .kg ? 2.0 : 4.4
+        let dataPad = unit == .kg ? 1.0 : 2.2
+
+        let lower = max(1.0, min(goalValue - goalPad, minLogged - dataPad).rounded(.down))
+        let rawUpper = max(goalValue + dataPad, maxLogged + dataPad).rounded(.up)
+        let upper = max(lower + (unit == .kg ? 3.0 : 6.0), rawUpper)
+        return lower...upper
+    }
+
+    // MARK: - 5. Compact Recent Weights Preview (5 Most Recent) + "Full History" Button
 
     private var loggedEntriesListSection: some View {
-        let newestFirst = Array(weightRecords.reversed().prefix(15))
+        let recentPreview = Array(weightRecords.reversed().prefix(5))
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Logged History")
-                    .font(.headline)
-                    .foregroundStyle(themeManager.primaryTextColor)
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Recent Entries")
+                        .font(.headline)
+                        .foregroundStyle(themeManager.primaryTextColor)
+                    Text("Showing \(recentPreview.count) of \(weightRecords.count) total logs")
+                        .font(.caption)
+                        .foregroundStyle(themeManager.secondaryTextColor)
+                }
+
                 Spacer()
-                Text("\(weightRecords.count) total")
-                    .font(.caption)
-                    .foregroundStyle(themeManager.secondaryTextColor)
+
+                Button {
+                    showingFullHistorySheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("Full History")
+                            .font(.caption.weight(.bold))
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule()
+                            .fill(themeManager.secondarySurfaceColor)
+                    )
+                    .foregroundStyle(themeManager.accentColor)
+                }
+                .buttonStyle(.plain)
             }
 
-            if newestFirst.isEmpty {
+            if recentPreview.isEmpty {
                 Text("Logged weight entries will appear here.")
                     .font(.caption)
                     .foregroundStyle(themeManager.secondaryTextColor)
                     .padding(.vertical, 8)
             } else {
-                ForEach(newestFirst) { record in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(record.formattedWeight(in: themeManager.weightUnit))
-                                .font(.subheadline.weight(.bold))
-                                .monospacedDigit()
-                                .foregroundStyle(themeManager.primaryTextColor)
+                VStack(spacing: 8) {
+                    ForEach(recentPreview) { record in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(record.formattedWeight(in: themeManager.weightUnit))
+                                    .font(.subheadline.weight(.bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(themeManager.primaryTextColor)
 
-                            Text(record.date, format: .dateTime.month(.abbreviated).day().year().hour().minute())
-                                .font(.caption)
-                                .foregroundStyle(themeManager.secondaryTextColor)
+                                Text(record.date, format: .dateTime.month(.abbreviated).day().year().hour().minute())
+                                    .font(.caption2)
+                                    .foregroundStyle(themeManager.secondaryTextColor)
+                            }
+
+                            Spacer()
+
+                            Button(role: .destructive) {
+                                modelContext.delete(record)
+                                try? modelContext.save()
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.footnote)
+                                    .foregroundStyle(themeManager.secondaryTextColor)
+                                    .padding(6)
+                            }
+                            .buttonStyle(.plain)
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(themeManager.cardBackgroundColor)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                                )
+                        )
+                    }
 
-                        Spacer()
-
-                        Button(role: .destructive) {
-                            modelContext.delete(record)
-                            try? modelContext.save()
+                    if weightRecords.count > 5 {
+                        Button {
+                            showingFullHistorySheet = true
                         } label: {
-                            Image(systemName: "trash")
-                                .font(.footnote)
-                                .foregroundStyle(themeManager.secondaryTextColor)
-                                .padding(8)
+                            HStack(spacing: 6) {
+                                Image(systemName: "list.bullet.rectangle.portrait")
+                                    .font(.caption.weight(.bold))
+                                Text("View All \(weightRecords.count) Weight Entries")
+                                    .font(.caption.weight(.bold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(themeManager.secondarySurfaceColor)
+                            )
+                            .foregroundStyle(themeManager.accentColor)
                         }
                         .buttonStyle(.plain)
+                        .padding(.top, 2)
                     }
-                    .padding(14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(themeManager.cardBackgroundColor)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(themeManager.borderColor, lineWidth: 1)
-                            )
-                    )
                 }
             }
         }
@@ -1055,6 +1135,238 @@ struct WeightView: View {
             return "~\(roundedWeeks)w (Est. \(formattedDate))"
         }
         return "~\(roundedWeeks) weeks remaining"
+    }
+}
+
+// MARK: - Dedicated Full Weight History View (Search, Filter & Delete)
+
+struct WeightFullHistoryView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ThemeManager.self) private var themeManager
+
+    @Query(sort: [SortDescriptor(\WeightRecord.date, order: .reverse)])
+    private var allWeightsNewestFirst: [WeightRecord]
+
+    @State private var searchText: String = ""
+    @State private var selectedPeriod: WeightChartPeriod = .allTime
+
+    private var filteredWeights: [WeightRecord] {
+        let unit = themeManager.weightUnit
+        var results = allWeightsNewestFirst
+
+        if let days = selectedPeriod.lookbackDays {
+            let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date.now) ?? .distantPast
+            results = results.filter { $0.date >= cutoff }
+        }
+
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return results }
+
+        return results.filter { record in
+            let formattedVal = record.formattedWeight(in: unit).lowercased()
+            let formattedDate = record.date.formatted(
+                .dateTime.month(.wide).day().year().hour().minute()
+            ).lowercased()
+            let shortDate = record.date.formatted(
+                .dateTime.month(.abbreviated).day().year()
+            ).lowercased()
+            return formattedVal.contains(trimmed)
+                || formattedDate.contains(trimmed)
+                || shortDate.contains(trimmed)
+        }
+    }
+
+    var body: some View {
+        let unit = themeManager.weightUnit
+        let records = filteredWeights
+        let values = records.map { $0.weight(in: unit) }
+        let minVal = values.min()
+        let maxVal = values.max()
+        let avgVal: Double? = values.isEmpty ? nil : (values.reduce(0, +) / Double(values.count))
+
+        NavigationStack {
+            ZStack {
+                themeManager.backgroundColor
+                    .ignoresSafeArea()
+
+                VStack(spacing: 14) {
+                    // Search Input & Time Window Filter Bar
+                    VStack(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(themeManager.secondaryTextColor)
+
+                            TextField("Search weight or date (e.g. Nov 2026, 72.4)...", text: $searchText)
+                                .font(.subheadline)
+                                .foregroundStyle(themeManager.primaryTextColor)
+
+                            if !searchText.isEmpty {
+                                Button {
+                                    searchText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(themeManager.secondaryTextColor)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(themeManager.cardBackgroundColor)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                                )
+                        )
+
+                        // Filter Chips
+                        HStack(spacing: 6) {
+                            ForEach(WeightChartPeriod.allCases) { period in
+                                let isSelected = selectedPeriod == period
+                                Button {
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        selectedPeriod = period
+                                    }
+                                } label: {
+                                    Text(period.rawValue)
+                                        .font(.system(size: 11, weight: .bold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            Capsule()
+                                                .fill(isSelected ? themeManager.accentColor : themeManager.secondarySurfaceColor)
+                                        )
+                                        .foregroundStyle(isSelected ? Color.black : themeManager.secondaryTextColor)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+
+                    // Summary Stats Row
+                    HStack(spacing: 10) {
+                        historyStatPill(label: "ENTRIES", value: "\(records.count)")
+                        historyStatPill(
+                            label: "LOWEST",
+                            value: minVal.map { String(format: "%.1f %@", $0, unit.rawValue) } ?? "—"
+                        )
+                        historyStatPill(
+                            label: "AVERAGE",
+                            value: avgVal.map { String(format: "%.1f %@", $0, unit.rawValue) } ?? "—"
+                        )
+                        historyStatPill(
+                            label: "HIGHEST",
+                            value: maxVal.map { String(format: "%.1f %@", $0, unit.rawValue) } ?? "—"
+                        )
+                    }
+                    .padding(.horizontal, 20)
+
+                    // Scrollable List of All Matching Entries
+                    if records.isEmpty {
+                        Spacer()
+                        VStack(spacing: 8) {
+                            Image(systemName: "scalemass")
+                                .font(.largeTitle)
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                            Text("No matching weight entries")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(themeManager.primaryTextColor)
+                            Text("Try clearing the search filter or selecting 'All'.")
+                                .font(.caption)
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                        }
+                        Spacer()
+                    } else {
+                        ScrollView(showsIndicators: false) {
+                            LazyVStack(spacing: 8) {
+                                ForEach(records) { record in
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(record.formattedWeight(in: unit))
+                                                .font(.subheadline.weight(.bold))
+                                                .monospacedDigit()
+                                                .foregroundStyle(themeManager.primaryTextColor)
+
+                                            Text(record.date, format: .dateTime.month(.abbreviated).day().year().hour().minute())
+                                                .font(.caption)
+                                                .foregroundStyle(themeManager.secondaryTextColor)
+                                        }
+
+                                        Spacer()
+
+                                        Button(role: .destructive) {
+                                            modelContext.delete(record)
+                                            try? modelContext.save()
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.footnote)
+                                                .foregroundStyle(themeManager.secondaryTextColor)
+                                                .padding(8)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(14)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(themeManager.cardBackgroundColor)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                    .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                                            )
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 28)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Full Weight History")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(themeManager.backgroundColor, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(themeManager.accentColor)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func historyStatPill(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.5)
+                .foregroundStyle(themeManager.secondaryTextColor)
+            Text(value)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(themeManager.primaryTextColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(themeManager.cardBackgroundColor)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                )
+        )
     }
 }
 
