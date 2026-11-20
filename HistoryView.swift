@@ -140,6 +140,9 @@ struct HistoryView: View {
 
     @State private var consistencySpan: ConsistencySpan = .fourteenDays
 
+    // Limits the main Fasting tab to the recent 12 months by default, with a button to expand older months
+    @State private var showAllOlderMonths = false
+
     // Selected Month ID for the "More" Detailed Monthly Sheet
     @State private var selectedMonthIdForDetail: String?
 
@@ -435,10 +438,13 @@ struct HistoryView: View {
         }
     }
 
-    // MARK: - 3. Monthly Summary Cards (Newest Month First + "More" Button)
+    // MARK: - 3. Monthly Summary Cards (Recent 12 Months by Default + "Show Older Fasts" Toggle)
 
     private var monthlySummaryCardsSection: some View {
         let groups = monthlyGroups
+        let defaultMonthLimit = 12
+        let visibleGroups = showAllOlderMonths ? groups : Array(groups.prefix(defaultMonthLimit))
+        let hiddenOlderCount = max(0, groups.count - defaultMonthLimit)
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -446,9 +452,13 @@ struct HistoryView: View {
                     Text("Monthly Summaries")
                         .font(.headline)
                         .foregroundStyle(themeManager.primaryTextColor)
-                    Text("\(groups.count) month\(groups.count == 1 ? "" : "s") logged • Tap 'More' for full details")
-                        .font(.caption)
-                        .foregroundStyle(themeManager.secondaryTextColor)
+                    Text(
+                        hiddenOlderCount > 0 && !showAllOlderMonths
+                            ? "Showing recent \(visibleGroups.count) of \(groups.count) months • Tap 'More' for details"
+                            : "\(groups.count) month\(groups.count == 1 ? "" : "s") logged • Tap 'More' for full details"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(themeManager.secondaryTextColor)
                 }
                 Spacer()
             }
@@ -477,8 +487,40 @@ struct HistoryView: View {
                         )
                 )
             } else {
-                ForEach(groups) { group in
+                ForEach(visibleGroups) { group in
                     monthlySummaryCard(for: group)
+                }
+
+                if hiddenOlderCount > 0 {
+                    Button {
+                        withAnimation(.snappy(duration: 0.25)) {
+                            showAllOlderMonths.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: showAllOlderMonths ? "chevron.up.circle.fill" : "clock.arrow.circlepath")
+                                .font(.subheadline.weight(.bold))
+                            Text(
+                                showAllOlderMonths
+                                    ? "Show Recent 12 Months Only"
+                                    : "Show Older Fasts (\(hiddenOlderCount) earlier month\(hiddenOlderCount == 1 ? "" : "s"))"
+                            )
+                            .font(.subheadline.weight(.bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(themeManager.cardBackgroundColor)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(themeManager.accentColor.opacity(0.45), lineWidth: 1)
+                                )
+                        )
+                        .foregroundStyle(themeManager.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
                 }
             }
         }

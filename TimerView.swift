@@ -17,6 +17,7 @@ struct TimerView: View {
     @State private var showingGoalSheet = false
     @State private var showingQuickWeightSheet = false
     @State private var quickWeightInput: String = ""
+    @State private var showingFastingZonesSheet = false
     @State private var inspectedMilestone: RingPhaseMilestone?
 
     /// Open-top horseshoe arc span (leaves a symmetrical gap at top dead center).
@@ -46,17 +47,16 @@ struct TimerView: View {
                     startedAndGoalSection
                         .padding(.horizontal, 28)
 
-                    activePhaseCompactCard
-                        .padding(.horizontal, 24)
-                        .padding(.top, 18)
-
-                    Spacer(minLength: 20)
+                    Spacer(minLength: 24)
 
                     primaryActionButton
                         .padding(.bottom, 24)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showingFastingZonesSheet) {
+                fastingZonesModalSheet
+            }
             .sheet(isPresented: $showingStartDatePicker) {
                 adjustStartTimeSheet
             }
@@ -256,13 +256,8 @@ struct TimerView: View {
             : themeManager.accentColor
 
         return Button {
-            withAnimation(.snappy(duration: 0.22)) {
-                if inspectedMilestone?.id == milestone.id {
-                    inspectedMilestone = nil
-                } else {
-                    inspectedMilestone = milestone
-                }
-            }
+            inspectedMilestone = milestone
+            showingFastingZonesSheet = true
         } label: {
             ZStack {
                 Circle()
@@ -373,144 +368,216 @@ struct TimerView: View {
         .animation(.snappy(duration: 0.25), value: timerManager.isFlexiMode)
     }
 
-    // MARK: - Compact Active Phase & Ring Milestone Inspector Card (No Tall Vertical List)
+    // MARK: - "Fasting Zones" Modal Sheet (Presented on Ring Icon Tap, Dismissible via ✕ or Swipe Down)
 
-    private var activePhaseCompactCard: some View {
-        let activeMilestone: RingPhaseMilestone = {
-            if let inspectedMilestone {
-                return inspectedMilestone
-            }
-            let currentMinHours = timerManager.activeMetabolicStage.minimumHours
-            return RingPhaseMilestone.allMilestones.first {
-                !$0.isAutophagyMilestone && $0.thresholdHours == currentMinHours
-            } ?? RingPhaseMilestone.allMilestones[0]
-        }()
+    private struct ZoneSheetSpec: Identifiable {
+        let id: String
+        let title: String
+        let rangeText: String
+        let minHours: Double
+        let maxHours: Double?
+        let description: String
+    }
 
-        let isReached = timerManager.isFasting && timerManager.elapsedHours >= activeMilestone.thresholdHours
-        let accent = activeMilestone.isAutophagyMilestone
-            ? Color(red: 0.06, green: 0.73, blue: 0.51)
-            : themeManager.accentColor
+    private static let sequentialZoneSpecs: [ZoneSheetSpec] = [
+        ZoneSheetSpec(
+            id: "anabolic",
+            title: "Anabolic",
+            rangeText: "0-4h",
+            minHours: 0,
+            maxHours: 4,
+            description: "Your body digests the last meal. The nutrients are used and excess energy is stored."
+        ),
+        ZoneSheetSpec(
+            id: "catabolic",
+            title: "Catabolic",
+            rangeText: "4-16h",
+            minHours: 4,
+            maxHours: 16,
+            description: "The energy from the last meal is burned. Stored energy like glycogen is used."
+        ),
+        ZoneSheetSpec(
+            id: "fatBurning",
+            title: "Fat Burning",
+            rangeText: "16-24h",
+            minHours: 16,
+            maxHours: 24,
+            description: "Your body switches to rely more on burning fat for energy."
+        ),
+        ZoneSheetSpec(
+            id: "ketosis",
+            title: "Ketosis",
+            rangeText: "24-72h",
+            minHours: 24,
+            maxHours: 72,
+            description: "The transformation of fat to ketones is increasing. Ketones are an alternative energy source."
+        ),
+        ZoneSheetSpec(
+            id: "deepKetosis",
+            title: "Deep Ketosis",
+            rangeText: "72h+",
+            minHours: 72,
+            maxHours: nil,
+            description: "The ketone production stabilizes and cells do cleanup, repair, and recycling processes."
+        )
+    ]
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(accent.opacity(0.18))
-                        .frame(width: 30, height: 30)
-                    Image(systemName: activeMilestone.systemIcon)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(accent)
-                }
+    private var fastingZonesModalSheet: some View {
+        let elapsedH = timerManager.isFasting ? timerManager.elapsedHours : 0.0
 
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(activeMilestone.title)
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(themeManager.primaryTextColor)
+        return VStack(spacing: 0) {
+            // Top Header: Centered "Fasting Zones" + Top-Right "✕" Close Button
+            HStack {
+                Color.clear
+                    .frame(width: 36, height: 36)
 
-                        Text(activeMilestone.hourRangeLabel)
-                            .font(.system(size: 11, weight: .bold).monospacedDigit())
-                            .foregroundStyle(accent)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule()
-                                    .fill(accent.opacity(0.16))
-                            )
-                    }
+                Spacer()
 
-                    Text(activeMilestone.description)
-                        .font(.system(size: 11))
+                Text("Fasting Zones")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(Color.white)
+
+                Spacer()
+
+                Button {
+                    showingFastingZonesSheet = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(themeManager.secondaryTextColor)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 4)
-
-                if inspectedMilestone != nil {
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            inspectedMilestone = nil
-                        }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 15))
-                            .foregroundStyle(themeManager.secondaryTextColor)
-                    }
-                    .buttonStyle(.plain)
-                } else if isReached {
-                    Text("ACTIVE")
-                        .font(.system(size: 9, weight: .bold))
-                        .tracking(0.5)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
+                        .frame(width: 34, height: 34)
                         .background(
-                            Capsule()
-                                .fill(accent.opacity(0.18))
+                            Circle()
+                                .fill(Color.white.opacity(0.08))
                         )
-                        .foregroundStyle(accent)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Fasting Zones")
             }
+            .padding(.horizontal, 18)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
 
-            // Compact Horizontal Milestone Legend Strip (Tap any icon on the ring or strip to inspect)
-            HStack(spacing: 6) {
-                ForEach(RingPhaseMilestone.allMilestones) { item in
-                    let itemReached = timerManager.isFasting && timerManager.elapsedHours >= item.thresholdHours
-                    let itemSelected = activeMilestone.id == item.id
-                    let itemColor = item.isAutophagyMilestone
-                        ? Color(red: 0.06, green: 0.73, blue: 0.51)
-                        : themeManager.accentColor
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 14) {
+                    // Main 5-Phase Card (Matching Screenshot 1)
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(Self.sequentialZoneSpecs) { zone in
+                            let isCompleted: Bool = {
+                                guard timerManager.isFasting, let maxH = zone.maxHours else { return false }
+                                return elapsedH >= maxH
+                            }()
+                            let isActive: Bool = {
+                                guard timerManager.isFasting else { return false }
+                                if let maxH = zone.maxHours {
+                                    return elapsedH >= zone.minHours && elapsedH < maxH
+                                }
+                                return elapsedH >= zone.minHours
+                            }()
+                            let zoneProgress: Double = {
+                                guard isActive else { return 0 }
+                                if let maxH = zone.maxHours {
+                                    return min(1.0, max(0.05, (elapsedH - zone.minHours) / max(1.0, maxH - zone.minHours)))
+                                }
+                                return min(1.0, max(0.15, (elapsedH - 72.0) / 24.0))
+                            }()
 
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            inspectedMilestone = (inspectedMilestone?.id == item.id) ? nil : item
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(zone.title)
+                                            .font(.system(size: 17, weight: .bold))
+                                            .foregroundStyle(Color.white)
+
+                                        Text(zone.description)
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(Color.white.opacity(0.62))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+
+                                    Spacer(minLength: 8)
+
+                                    VStack(alignment: .trailing, spacing: 8) {
+                                        Text(zone.rangeText)
+                                            .font(.system(size: 13, weight: .bold).monospacedDigit())
+                                            .foregroundStyle(Color.white.opacity(0.85))
+
+                                        if isCompleted {
+                                            ZStack {
+                                                Circle()
+                                                    .fill(Color.green)
+                                                    .frame(width: 24, height: 24)
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 12, weight: .bold))
+                                                    .foregroundStyle(Color.black)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if isActive {
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule()
+                                                .fill(Color.white.opacity(0.12))
+                                                .frame(height: 4)
+
+                                            Capsule()
+                                                .fill(Color(red: 0.96, green: 0.62, blue: 0.04))
+                                                .frame(width: max(12, geo.size.width * zoneProgress), height: 4)
+                                        }
+                                    }
+                                    .frame(height: 4)
+                                    .padding(.top, 2)
+                                }
+                            }
                         }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: item.systemIcon)
-                                .font(.system(size: 9, weight: .bold))
-                            Text(item.shortBadge)
-                                .font(.system(size: 9, weight: .bold).monospacedDigit())
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .frame(maxWidth: .infinity)
-                        .background(
-                            Capsule()
-                                .fill(
-                                    itemSelected
-                                        ? itemColor.opacity(0.24)
-                                        : (itemReached ? itemColor.opacity(0.12) : themeManager.secondarySurfaceColor)
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(
-                                            itemSelected ? itemColor : Color.clear,
-                                            lineWidth: 1
-                                        )
-                                )
-                        )
-                        .foregroundStyle(
-                            itemSelected || itemReached
-                                ? (item.isAutophagyMilestone ? Color(red: 0.20, green: 0.92, blue: 0.68) : themeManager.primaryTextColor)
-                                : themeManager.secondaryTextColor.opacity(0.7)
-                        )
                     }
-                    .buttonStyle(.plain)
+                    .padding(20)
+                    .background(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(Color(red: 0.13, green: 0.13, blue: 0.14))
+                    )
+
+                    // Separate Autophagy Milestone Card Below (Matching Bottom of Screenshot 1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .center) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.3.trianglepath")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(Color(red: 0.06, green: 0.73, blue: 0.51))
+                                Text("Autophagy")
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundStyle(Color.white)
+                            }
+
+                            Spacer()
+
+                            Text("16h+")
+                                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                                .foregroundStyle(Color.white.opacity(0.85))
+                        }
+
+                        Text("Cells initiate cleanup, repair, and recycling of damaged proteins (~16–24h+). Exact human timing varies by individual and metabolic state.")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Color.white.opacity(0.62))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(20)
+                    .background(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(Color(red: 0.13, green: 0.13, blue: 0.14))
+                    )
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 28)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(themeManager.cardBackgroundColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
-                )
-        )
+        .background(Color(red: 0.08, green: 0.08, blue: 0.09).ignoresSafeArea())
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(28)
+        .preferredColorScheme(.dark)
     }
 
     // MARK: - Primary Start / End Fast Pill Button
