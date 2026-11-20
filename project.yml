@@ -54,6 +54,8 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UILaunchScreen: {}
         UIUserInterfaceStyle: Dark
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
     settings:

@@ -5,9 +5,17 @@ import UniformTypeIdentifiers
 import UserNotifications
 
 struct SettingsView: View {
-    private enum CSVImportKind {
+    enum CSVImportKind: String, Identifiable {
         case fasts
         case weights
+
+        var id: String { rawValue }
+    }
+
+    private struct InlineImportFeedback {
+        let isError: Bool
+        let headline: String
+        let detail: String
     }
 
     @Environment(\.modelContext) private var modelContext
@@ -24,11 +32,12 @@ struct SettingsView: View {
     @State private var showingThemeModal = false
     @State private var showingResetConfirmation = false
     @State private var activeCSVImportKind: CSVImportKind?
-    @State private var showingCSVFileImporter = false
     @State private var importAlertTitle = ""
     @State private var importAlertMessage = ""
     @State private var showingImportAlert = false
+    @State private var inlineImportFeedback: InlineImportFeedback?
     @State private var toastMessage: String?
+    @State private var toastIsError: Bool = false
 
     private let swatchColumns: [GridItem] = Array(
         repeating: GridItem(.flexible(), spacing: 22),
@@ -87,12 +96,22 @@ struct SettingsView: View {
             } message: {
                 Text("This permanently removes \(fastRecords.count) fasts and \(weightRecords.count) weight entries stored on this device. This action cannot be undone.")
             }
-            .fileImporter(
-                isPresented: $showingCSVFileImporter,
-                allowedContentTypes: [.commaSeparatedText, .plainText],
-                allowsMultipleSelection: false
-            ) { result in
-                handleCSVImport(result: result)
+            .sheet(item: $activeCSVImportKind) { importKind in
+                InMemoryDocumentPicker(
+                    allowedContentTypes: [
+                        .commaSeparatedText,
+                        .plainText,
+                        .text,
+                        .delimitedText,
+                        .json,
+                        .data,
+                        .item,
+                        .content
+                    ]
+                ) { result in
+                    handleInMemoryCSVImport(kind: importKind, result: result)
+                }
+                .ignoresSafeArea()
             }
             .alert(importAlertTitle, isPresented: $showingImportAlert) {
                 Button("OK", role: .cancel) {}
@@ -508,7 +527,6 @@ struct SettingsView: View {
 
                     Button {
                         activeCSVImportKind = .fasts
-                        showingCSVFileImporter = true
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "square.and.arrow.down.fill")
@@ -531,6 +549,7 @@ struct SettingsView: View {
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(themeManager.secondaryTextColor)
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
@@ -539,7 +558,6 @@ struct SettingsView: View {
 
                     Button {
                         activeCSVImportKind = .weights
-                        showingCSVFileImporter = true
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "scalemass.fill")
@@ -562,8 +580,38 @@ struct SettingsView: View {
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(themeManager.secondaryTextColor)
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+
+                    if let feedback = inlineImportFeedback {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: feedback.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                .foregroundStyle(feedback.isError ? Color.red : Color.green)
+                                .font(.subheadline.weight(.bold))
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(feedback.headline)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(feedback.isError ? Color.red : themeManager.primaryTextColor)
+                                Text(feedback.detail)
+                                    .font(.caption2)
+                                    .foregroundStyle(themeManager.secondaryTextColor)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            Spacer()
+                        }
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill((feedback.isError ? Color.red : Color.green).opacity(0.12))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder((feedback.isError ? Color.red : Color.green).opacity(0.35), lineWidth: 1)
+                                )
+                        )
+                    }
                 }
 
                 Divider()
@@ -681,11 +729,12 @@ struct SettingsView: View {
 
     private func toastBanner(message: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(themeManager.accentColor)
+            Image(systemName: toastIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(toastIsError ? Color.red : themeManager.accentColor)
             Text(message)
                 .font(.caption.weight(.bold))
                 .foregroundStyle(themeManager.primaryTextColor)
+                .lineLimit(2)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -694,19 +743,23 @@ struct SettingsView: View {
                 .fill(themeManager.secondarySurfaceColor)
                 .overlay(
                     Capsule()
-                        .strokeBorder(themeManager.accentColor.opacity(0.45), lineWidth: 1)
+                        .strokeBorder(
+                            (toastIsError ? Color.red : themeManager.accentColor).opacity(0.45),
+                            lineWidth: 1
+                        )
                 )
                 .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
         )
     }
 
-    private func triggerToast(_ text: String) {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    private func triggerToast(_ text: String, isError: Bool = false) {
+        UINotificationFeedbackGenerator().notificationOccurred(isError ? .error : .success)
         withAnimation(.spring(duration: 0.3)) {
+            toastIsError = isError
             toastMessage = text
         }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2.4))
+            try? await Task.sleep(for: .seconds(4.0))
             if toastMessage == text {
                 withAnimation(.easeOut(duration: 0.25)) {
                     toastMessage = nil
@@ -745,51 +798,62 @@ struct SettingsView: View {
         return lines.joined(separator: "\n")
     }
 
-    private func handleCSVImport(result: Result<[URL], Error>) {
-        guard let importKind = activeCSVImportKind else { return }
-
+    private func handleInMemoryCSVImport(
+        kind: CSVImportKind,
+        result: Result<(fileName: String, data: Data), Error>
+    ) {
         switch result {
         case .failure(let error):
-            importAlertTitle = "CSV Import Failed"
-            importAlertMessage = error.localizedDescription
-            showingImportAlert = true
+            let errMsg = error.localizedDescription
+            inlineImportFeedback = InlineImportFeedback(
+                isError: true,
+                headline: "CSV Import Failed",
+                detail: errMsg
+            )
+            triggerToast("Import error: \(errMsg)", isError: true)
+            presentDelayedAlert(title: "CSV Import Failed", message: errMsg)
 
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer {
-                if didAccess {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
-
+        case .success(let payload):
             do {
-                switch importKind {
+                let summary: CSVImportSummary
+                switch kind {
                 case .fasts:
-                    let count = try CSVImporter.importFasts(from: url, context: modelContext)
-                    let summary = "Successfully imported \(count) fast\(count == 1 ? "" : "s")"
-                    triggerToast(summary)
-                    importAlertTitle = "Fasts Import Complete"
-                    importAlertMessage = count > 0
-                        ? "\(summary) into on-device SwiftData."
-                        : "No new fasts were imported (all records in this CSV already exist)."
-                    showingImportAlert = true
-
+                    summary = try CSVImporter.importFasts(from: payload.data, context: modelContext)
                 case .weights:
-                    let count = try CSVImporter.importWeights(from: url, context: modelContext)
-                    let summary = "Imported \(count) weight record\(count == 1 ? "" : "s")"
-                    triggerToast(summary)
-                    importAlertTitle = "Weights Import Complete"
-                    importAlertMessage = count > 0
-                        ? "\(summary) into on-device SwiftData."
-                        : "No new weight records were imported (all timestamps in this CSV already exist)."
-                    showingImportAlert = true
+                    summary = try CSVImporter.importWeights(from: payload.data, context: modelContext)
                 }
+
+                inlineImportFeedback = InlineImportFeedback(
+                    isError: false,
+                    headline: "\(summary.headline) (\(payload.fileName))",
+                    detail: summary.detailedMessage
+                )
+                triggerToast(summary.headline, isError: false)
+                presentDelayedAlert(
+                    title: kind == .fasts ? "Fasts Import Complete" : "Weights Import Complete",
+                    message: "File: \(payload.fileName)\n\(summary.detailedMessage)"
+                )
             } catch {
-                importAlertTitle = "CSV Import Error"
-                importAlertMessage = error.localizedDescription
-                showingImportAlert = true
+                let errMsg = error.localizedDescription
+                inlineImportFeedback = InlineImportFeedback(
+                    isError: true,
+                    headline: "Import Failed (\(payload.fileName))",
+                    detail: errMsg
+                )
+                triggerToast("Import error: \(errMsg)", isError: true)
+                presentDelayedAlert(title: "CSV Import Error", message: "File: \(payload.fileName)\n\(errMsg)")
             }
+        }
+    }
+
+    private func presentDelayedAlert(title: String, message: String) {
+        Task { @MainActor in
+            // Wait briefly for UIDocumentPickerViewController sheet dismissal to complete
+            // so UIKit never drops the UIAlertController presentation.
+            try? await Task.sleep(for: .milliseconds(350))
+            importAlertTitle = title
+            importAlertMessage = message
+            showingImportAlert = true
         }
     }
 
@@ -800,6 +864,55 @@ struct SettingsView: View {
         try? modelContext.delete(model: WeightRecord.self)
         try? modelContext.save()
         triggerToast("All local records erased")
+    }
+}
+
+// MARK: - Third-Party Certificate Safe Document Picker (asCopy: true + In-Memory Bytes)
+
+/// Wraps `UIDocumentPickerViewController(forOpeningContentTypes:asCopy: true)` so iOS copies the selected
+/// file directly into the app's sandbox `tmp/` inbox and reads its bytes into memory immediately.
+/// This avoids security-scope entitlement failures under third-party iOS distribution certificates
+/// and allows selecting any file (`.commaSeparatedText`, `.plainText`, `.json`, `.data`, `.item`).
+struct InMemoryDocumentPicker: UIViewControllerRepresentable {
+    let allowedContentTypes: [UTType]
+    let onCompletion: (Result<(fileName: String, data: Data), Error>) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onCompletion: onCompletion)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: allowedContentTypes,
+            asCopy: true
+        )
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let onCompletion: (Result<(fileName: String, data: Data), Error>) -> Void
+
+        init(onCompletion: @escaping (Result<(fileName: String, data: Data), Error>) -> Void) {
+            self.onCompletion = onCompletion
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard let url = urls.first else { return }
+            let fileName = url.lastPathComponent
+            do {
+                let data = try CSVImporter.readFileBytesInMemory(from: url)
+                onCompletion(.success((fileName: fileName, data: data)))
+            } catch {
+                onCompletion(.failure(error))
+            }
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {}
     }
 }
 
