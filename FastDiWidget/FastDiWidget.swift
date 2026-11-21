@@ -1,3 +1,4 @@
+import Security
 import SwiftUI
 import WidgetKit
 
@@ -94,7 +95,8 @@ struct FastDiWidgetProvider: TimelineProvider {
         let currentEntry = loadEntry(at: now)
 
         guard currentEntry.isFasting, let startDate = currentEntry.startDate else {
-            let timeline = Timeline(entries: [currentEntry], policy: .never)
+            let idleReload = Calendar.current.date(byAdding: .minute, value: 15, to: now) ?? now.addingTimeInterval(900)
+            let timeline = Timeline(entries: [currentEntry], policy: .after(idleReload))
             completion(timeline)
             return
         }
@@ -138,58 +140,121 @@ struct FastDiWidgetProvider: TimelineProvider {
         completion(Timeline(entries: entries, policy: .after(nextReload)))
     }
 
-    private func loadEntry(at referenceDate: Date) -> FastDiWidgetEntry {
-        let sharedDefaults = UserDefaults(suiteName: Self.appGroupSuiteName) ?? .standard
+    /// Dynamically discovers all candidate App Group identifiers, including when FlareStore rewrites the bundle ID prefix.
+    private static var candidateAppGroupIDs: [String] {
+        var groups: [String] = [appGroupSuiteName]
+        if let widgetBundleId = Bundle.main.bundleIdentifier, !widgetBundleId.isEmpty {
+            let hostBundleId: String
+            if let range = widgetBundleId.range(of: ".FastDiWidget", options: [.backwards, .caseInsensitive]) {
+                hostBundleId = String(widgetBundleId[..<range.lowerBound])
+            } else {
+                hostBundleId = widgetBundleId
+            }
+            for candidate in ["group.\(hostBundleId)", "group.\(hostBundleId.lowercased())"] {
+                if !groups.contains(candidate) {
+                    groups.append(candidate)
+                }
+            }
+        }
+        return groups
+    }
 
-        if let data = sharedDefaults.data(forKey: Self.payloadKey),
-           let decoded = try? JSONDecoder().decode(SharedWidgetFastPayload.self, from: data) {
-            if decoded.isFasting, let start = decoded.startDate {
-                let elapsedH = max(0, referenceDate.timeIntervalSince(start)) / 3600.0
-                let dynamicStage = Self.resolveStage(forElapsedHours: elapsedH)
+    private func loadEntry(at referenceDate: Date) -> FastDiWidgetEntry {
+        // 1. Try Shared Keychain (works across host app and widget extension signed by the same FlareStore certificate/Team ID)
+        if let keychainData = Self.readPayloadFromSharedKeychain(),
+           let decoded = try? JSONDecoder().decode(SharedWidgetFastPayload.self, from: keychainData) {
+            return makeEntry(from: decoded, at: referenceDate)
+        }
+
+        // 2. Try App Group Shared Container File (`fastdi_widget_state.json`) across all candidate group IDs
+        for groupID in Self.candidateAppGroupIDs {
+            if let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
+                let fileURL = containerURL.appendingPathComponent("fastdi_widget_state.json")
+                if let fileData = try? Data(contentsOf: fileURL),
+                   let decoded = try? JSONDecoder().decode(SharedWidgetFastPayload.self, from: fileData) {
+                    return makeEntry(from: decoded, at: referenceDate)
+                }
+            }
+        }
+
+        // 3. Try Shared UserDefaults across all candidate App Group suite names
+        var candidateDefaults: [UserDefaults] = []
+        for groupID in Self.candidateAppGroupIDs {
+            if let suite = UserDefaults(suiteName: groupID) {
+                candidateDefaults.append(suite)
+            }
+        }
+        candidateDefaults.append(.standard)
+
+        for store in candidateDefaults {
+            if let data = store.data(forKey: Self.payloadKey),
+               let decoded = try? JSONDecoder().decode(SharedWidgetFastPayload.self, from: data) {
+                return makeEntry(from: decoded, at: referenceDate)
+            }
+
+            let isFasting = store.bool(forKey: "isFasting")
+            let startTimestamp = store.double(forKey: "startDate")
+            if isFasting && startTimestamp > 0 {
+                let startDate = Date(timeIntervalSince1970: startTimestamp)
+                let goalHours = store.double(forKey: "goalHours")
+                let fastType = store.string(forKey: "fastType") ?? "Flexi"
+                let elapsedH = max(0, referenceDate.timeIntervalSince(startDate)) / 3600.0
+                let stage = Self.resolveStage(forElapsedHours: elapsedH)
                 return FastDiWidgetEntry(
                     date: referenceDate,
                     isFasting: true,
-                    startDate: start,
-                    goalHours: decoded.goalHours,
-                    fastType: decoded.fastType,
-                    currentStage: dynamicStage.title,
-                    stageColorHex: dynamicStage.colorHex
-                )
-            } else {
-                return FastDiWidgetEntry(
-                    date: referenceDate,
-                    isFasting: false,
-                    startDate: nil,
-                    goalHours: decoded.goalHours,
-                    fastType: decoded.fastType,
-                    currentStage: "Ready to Fast",
-                    stageColorHex: "#9CA3AF"
+                    startDate: startDate,
+                    goalHours: goalHours,
+                    fastType: fastType,
+                    currentStage: stage.title,
+                    stageColorHex: stage.colorHex
                 )
             }
         }
 
-        // Fallback to individual keys in shared UserDefaults
-        let isFasting = sharedDefaults.bool(forKey: "isFasting")
-        let startTimestamp = sharedDefaults.double(forKey: "startDate")
-        let startDate = (isFasting && startTimestamp > 0) ? Date(timeIntervalSince1970: startTimestamp) : nil
-        let goalHours = sharedDefaults.double(forKey: "goalHours")
-        let fastType = sharedDefaults.string(forKey: "fastType") ?? "Flexi"
+        return .idleSample
+    }
 
-        if let startDate {
-            let elapsedH = max(0, referenceDate.timeIntervalSince(startDate)) / 3600.0
-            let stage = Self.resolveStage(forElapsedHours: elapsedH)
+    private func makeEntry(from decoded: SharedWidgetFastPayload, at referenceDate: Date) -> FastDiWidgetEntry {
+        if decoded.isFasting, let start = decoded.startDate {
+            let elapsedH = max(0, referenceDate.timeIntervalSince(start)) / 3600.0
+            let dynamicStage = Self.resolveStage(forElapsedHours: elapsedH)
             return FastDiWidgetEntry(
                 date: referenceDate,
                 isFasting: true,
-                startDate: startDate,
-                goalHours: goalHours,
-                fastType: fastType,
-                currentStage: stage.title,
-                stageColorHex: stage.colorHex
+                startDate: start,
+                goalHours: decoded.goalHours,
+                fastType: decoded.fastType,
+                currentStage: dynamicStage.title,
+                stageColorHex: dynamicStage.colorHex
+            )
+        } else {
+            return FastDiWidgetEntry(
+                date: referenceDate,
+                isFasting: false,
+                startDate: nil,
+                goalHours: decoded.goalHours,
+                fastType: decoded.fastType,
+                currentStage: "Ready to Fast",
+                stageColorHex: "#9CA3AF"
             )
         }
+    }
 
-        return .idleSample
+    private static func readPayloadFromSharedKeychain() -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.fastdi.shared.widget.v1",
+            kSecAttrAccount as String: "activeFastPayload",
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else {
+            return nil
+        }
+        return data
     }
 
     private static func resolveStage(forElapsedHours hours: Double) -> (title: String, colorHex: String) {

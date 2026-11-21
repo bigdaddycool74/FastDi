@@ -90,8 +90,10 @@ jobs:
             mkdir -p Payload/FastDi.app/PlugIns
             rm -rf Payload/FastDi.app/PlugIns/FastDiWidget.appex
             cp -R "$WIDGET_PATH" Payload/FastDi.app/PlugIns/FastDiWidget.appex
+            codesign --force --sign - --entitlements FastDiWidget/FastDiWidget.entitlements Payload/FastDi.app/PlugIns/FastDiWidget.appex || true
           fi
 
+          codesign --force --sign - --entitlements FastDi.entitlements Payload/FastDi.app || true
           ls -la Payload/FastDi.app/PlugIns/
           zip -r9 FastDi.ipa Payload
           ls -lh FastDi.ipa

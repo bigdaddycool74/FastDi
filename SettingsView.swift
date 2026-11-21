@@ -617,6 +617,38 @@ struct SettingsView: View {
                 Divider()
                     .overlay(themeManager.borderColor)
 
+                Button {
+                    timerManager.syncWidgetSharedState(reloadTimeline: true)
+                    triggerToast("Synced active fast state to Home Screen Widget")
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .font(.body)
+                            .foregroundStyle(themeManager.accentColor)
+                            .frame(width: 24)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sync Home Screen Widget Now")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(themeManager.primaryTextColor)
+                            Text("Pushes fast timer via Keychain & App Group container")
+                                .font(.caption)
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                        }
+
+                        Spacer()
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Divider()
+                    .overlay(themeManager.borderColor)
+
                 ShareLink(
                     item: generateFullCSVExport(),
                     preview: SharePreview("Fasting & Weight Data Export (CSV)")

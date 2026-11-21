@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Security
 import SwiftData
 #if canImport(WidgetKit)
 import WidgetKit
@@ -296,7 +297,7 @@ final class TimerManager {
         }
 
         startHeartbeat()
-        syncWidgetSharedState(reloadTimeline: false)
+        syncWidgetSharedState(reloadTimeline: true)
     }
 
     deinit {
@@ -458,10 +459,29 @@ final class TimerManager {
         syncWidgetSharedState()
     }
 
-    // MARK: - Shared Widget State Sync (`group.com.bigdaddycool74.FastDi`)
+    // MARK: - Multi-Channel Shared Widget State Sync (Keychain + App Group Container File + UserDefaults)
 
-    /// Writes lightweight JSON and key-value state to `UserDefaults(suiteName: "group.com.bigdaddycool74.FastDi")`
-    /// and triggers `WidgetCenter.shared.reloadAllTimelines()`.
+    /// Candidate App Group identifiers (covers both default and FlareStore-rewritten bundle IDs).
+    private static var candidateAppGroupIDs: [String] {
+        var groups: [String] = [StorageKeys.appGroupSuiteName]
+        if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
+            let dynamicGroup = "group.\(bundleId)"
+            if !groups.contains(dynamicGroup) {
+                groups.append(dynamicGroup)
+            }
+            let lowerGroup = "group.\(bundleId.lowercased())"
+            if !groups.contains(lowerGroup) {
+                groups.append(lowerGroup)
+            }
+        }
+        return groups
+    }
+
+    /// Writes lightweight JSON and key-value state across all 3 inter-process channels:
+    /// 1) Shared Keychain (`kSecClassGenericPassword`, shared automatically across host app & widget under same FlareStore certificate/Team ID)
+    /// 2) Shared App Group Container JSON file (`fastdi_widget_state.json`)
+    /// 3) Shared `UserDefaults(suiteName:)` across default and dynamic App Group IDs
+    /// Then triggers `WidgetCenter.shared.reloadAllTimelines()`.
     func syncWidgetSharedState(reloadTimeline: Bool = true) {
         let stageInfo = Self.widgetStageMetadata(forElapsedHours: elapsedHours, isFasting: isFasting)
         let resolvedGoalHours = targetFastHours ?? 0.0
@@ -481,12 +501,26 @@ final class TimerManager {
             stageColorHex: stageInfo.colorHex
         )
 
-        let targetStores: [UserDefaults] = [
-            UserDefaults(suiteName: StorageKeys.appGroupSuiteName),
-            defaults
-        ].compactMap { $0 }
+        guard let encodedData = try? JSONEncoder().encode(payload) else { return }
 
-        let encodedData = try? JSONEncoder().encode(payload)
+        // Channel 1: Shared Keychain item (works under FlareStore signing certificates even when App Group containers are remapped)
+        Self.writePayloadToSharedKeychain(encodedData)
+
+        // Channel 2: App Group Shared Container File (`fastdi_widget_state.json`)
+        for groupID in Self.candidateAppGroupIDs {
+            if let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
+                let fileURL = containerURL.appendingPathComponent("fastdi_widget_state.json")
+                try? encodedData.write(to: fileURL, options: [.atomic])
+            }
+        }
+
+        // Channel 3: Shared UserDefaults across all candidate App Group suite names + standard defaults
+        var targetStores: [UserDefaults] = [defaults]
+        for groupID in Self.candidateAppGroupIDs {
+            if let suite = UserDefaults(suiteName: groupID) {
+                targetStores.append(suite)
+            }
+        }
 
         for store in targetStores {
             store.set(payload.isFasting, forKey: "isFasting")
@@ -499,15 +533,36 @@ final class TimerManager {
             store.set(payload.fastType, forKey: "fastType")
             store.set(payload.currentStage, forKey: "currentStage")
             store.set(payload.stageColorHex, forKey: "stageColorHex")
-            if let encodedData {
-                store.set(encodedData, forKey: StorageKeys.widgetPayloadJSON)
-            }
+            store.set(encodedData, forKey: StorageKeys.widgetPayloadJSON)
+            store.synchronize()
         }
 
         if reloadTimeline {
             #if canImport(WidgetKit)
+            WidgetCenter.shared.reloadTimelines(ofKind: "FastDiWidget")
             WidgetCenter.shared.reloadAllTimelines()
             #endif
+        }
+    }
+
+    private static func writePayloadToSharedKeychain(_ data: Data) {
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.fastdi.shared.widget.v1",
+            kSecAttrAccount as String: "activeFastPayload"
+        ]
+
+        let attributesToUpdate: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
+
+        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributesToUpdate as CFDictionary)
+        if updateStatus == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            _ = SecItemAdd(addQuery as CFDictionary, nil)
         }
     }
 
