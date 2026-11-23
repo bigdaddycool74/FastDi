@@ -20,6 +20,9 @@ struct HealthKitSyncResult {
     let importedWeightCount: Int
     let todayActiveCalories: Double
     let workoutCount: Int
+
+    var todayActiveEnergyKcal: Double { todayActiveCalories }
+    var workoutsCount: Int { workoutCount }
 }
 
 @Observable
@@ -63,6 +66,9 @@ final class HealthKitManager {
 
     /// Human-readable status or error message from the latest HealthKit operation.
     private(set) var statusMessage: String
+
+    /// Optional error message if the last HealthKit authorization or write operation failed.
+    private(set) var lastErrorMessage: String? = nil
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -126,7 +132,9 @@ final class HealthKitManager {
     @MainActor
     func requestAuthorization() async -> Bool {
         guard let healthStore, let bodyMassType, let activeEnergyType else {
-            statusMessage = "Apple Health is not available on this device."
+            let msg = "Apple Health is not available on this device."
+            statusMessage = msg
+            lastErrorMessage = msg
             return false
         }
 
@@ -139,6 +147,7 @@ final class HealthKitManager {
 
         do {
             try await healthStore.requestAuthorization(toShare: typesToShare, read: typesToRead)
+            lastErrorMessage = nil
             hasCompletedAuthorizationPrompt = true
             defaults.set(true, forKey: StorageKeys.hasConnectedHealthKit)
             refreshAuthorizationStatus()
@@ -150,7 +159,9 @@ final class HealthKitManager {
             }
             return true
         } catch {
-            statusMessage = "HealthKit authorization error: \(error.localizedDescription)"
+            let err = "HealthKit authorization error: \(error.localizedDescription)"
+            statusMessage = err
+            lastErrorMessage = err
             return false
         }
     }
@@ -188,6 +199,7 @@ final class HealthKitManager {
         let workouts = await workoutsTask
 
         let now = Date.now
+        lastErrorMessage = nil
         lastSyncDate = now
         lastImportedWeightCount = importedWeights
         defaults.set(now.timeIntervalSince1970, forKey: StorageKeys.lastSyncTimestamp)
@@ -398,12 +410,15 @@ final class HealthKitManager {
         do {
             try await healthStore.save(sample)
             let now = Date.now
+            lastErrorMessage = nil
             lastSyncDate = now
             defaults.set(now.timeIntervalSince1970, forKey: StorageKeys.lastSyncTimestamp)
             statusMessage = String(format: "Saved %.1f kg to Apple Health.", weightKg)
             return true
         } catch {
-            statusMessage = "Failed to write weight to Apple Health: \(error.localizedDescription)"
+            let err = "Failed to write weight to Apple Health: \(error.localizedDescription)"
+            statusMessage = err
+            lastErrorMessage = err
             return false
         }
     }
