@@ -57,6 +57,7 @@ struct SettingsView: View {
                         appearanceCompactSection
                         unitsAndFastingDefaultsSection(bindableTheme: $bindableTheme)
                         milestoneNotificationsSection(bindableTheme: $bindableTheme)
+                        appleHealthSection(bindableTheme: $bindableTheme)
                         dataStorageAndPrivacySection
                         aboutFooterSection
                     }
@@ -453,6 +454,212 @@ struct SettingsView: View {
                             activeFastStartDate: timerManager.activeFastStartDate
                         )
                     }
+                }
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(themeManager.cardBackgroundColor)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    // MARK: - 3B. Apple Health & Apple Watch Two-Way Sync Section
+
+    private func appleHealthSection(bindableTheme: Bindable<ThemeManager>) -> some View {
+        let isConnected = healthKitManager.isAuthorizedOrConnected
+        let todayKcal = Int(healthKitManager.todayActiveEnergyKcal.rounded())
+        let workoutCount = healthKitManager.recentWorkouts.count
+
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(title: "APPLE HEALTH & APPLE WATCH", icon: "heart.text.square.fill")
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.pink.opacity(0.16))
+                            .frame(width: 38, height: 38)
+                        Image(systemName: "heart.fill")
+                            .foregroundStyle(.pink)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Apple Health Two-Way Sync")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.primaryTextColor)
+                        Text(isConnected ? "Body Mass (read/write), Active Energy & Workouts" : "Connect to sync weight & Apple Watch activity")
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(isConnected ? Color.green : Color.orange)
+                            .frame(width: 7, height: 7)
+                        Text(isConnected ? "Connected" : "Not Connected")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(isConnected ? Color.green : Color.orange)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill((isConnected ? Color.green : Color.orange).opacity(0.14))
+                    )
+                }
+
+                // Live Activity & Last Sync Metrics Row
+                HStack(spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "flame.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.orange)
+                        Text("Today: \(todayKcal) kcal")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(themeManager.primaryTextColor)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(themeManager.secondarySurfaceColor)
+                    )
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "applewatch")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.pink)
+                        Text("Workouts (14d): \(workoutCount)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(themeManager.primaryTextColor)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(themeManager.secondarySurfaceColor)
+                    )
+
+                    Spacer()
+                }
+
+                if let lastSync = healthKitManager.lastSyncDate {
+                    Text("Last synced: \(lastSync.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(themeManager.secondaryTextColor)
+                }
+
+                Text(healthKitManager.statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(themeManager.secondaryTextColor)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let errorMsg = healthKitManager.lastErrorMessage {
+                    Text(errorMsg)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Divider()
+                    .overlay(themeManager.borderColor)
+
+                // Auto-write logged weights to Apple Health toggle
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.up.heart.fill")
+                        .font(.body)
+                        .foregroundStyle(.pink)
+                        .frame(width: 24)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Write Logged Weights to Apple Health")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.primaryTextColor)
+                        Text("Automatically save new or edited weight entries to HealthKit")
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+
+                    Spacer()
+
+                    Toggle("", isOn: bindableTheme.syncHealthKitAutomatically)
+                        .labelsHidden()
+                        .tint(themeManager.accentColor)
+                }
+
+                Divider()
+                    .overlay(themeManager.borderColor)
+
+                // Connect / Authorize + Manual Sync Now Buttons
+                HStack(spacing: 10) {
+                    Button {
+                        Task {
+                            let granted = await healthKitManager.requestAuthorization()
+                            if granted {
+                                let result = await healthKitManager.syncAllFromAppleHealth(context: modelContext)
+                                triggerToast("Apple Health authorized • Imported \(result.importedWeightCount) weight\(result.importedWeightCount == 1 ? "" : "s")")
+                            } else {
+                                triggerToast(healthKitManager.lastErrorMessage ?? "Could not authorize Apple Health", isError: true)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isConnected ? "checkmark.seal.fill" : "heart.circle.fill")
+                                .font(.subheadline.weight(.bold))
+                            Text(isConnected ? "Re-Authorize" : "Connect Apple Health")
+                                .font(.caption.weight(.bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(isConnected ? themeManager.secondarySurfaceColor : Color.pink)
+                        )
+                        .foregroundStyle(isConnected ? themeManager.primaryTextColor : Color.white)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        Task {
+                            let result = await healthKitManager.syncAllFromAppleHealth(context: modelContext)
+                            if let err = healthKitManager.lastErrorMessage {
+                                triggerToast(err, isError: true)
+                            } else if result.importedWeightCount > 0 {
+                                triggerToast("Synced: +\(result.importedWeightCount) weight\(result.importedWeightCount == 1 ? "" : "s") • \(Int(result.todayActiveEnergyKcal.rounded())) kcal")
+                            } else {
+                                triggerToast("Synced Apple Health • \(Int(result.todayActiveEnergyKcal.rounded())) kcal • \(result.workoutsCount) workouts")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if healthKitManager.isSyncing {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(.black)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.caption.weight(.bold))
+                            }
+                            Text(healthKitManager.isSyncing ? "Syncing..." : "Sync Now")
+                                .font(.caption.weight(.bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(themeManager.accentColor)
+                        )
+                        .foregroundStyle(Color.black)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(healthKitManager.isSyncing)
                 }
             }
             .padding(16)

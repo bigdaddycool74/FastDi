@@ -32,10 +32,25 @@ struct FastingApp: App {
                 .environment(themeManager)
                 .environment(healthKitManager)
                 .preferredColorScheme(.dark)
+                .task {
+                    healthKitManager.refreshAuthorizationStatus()
+                    if healthKitManager.isAuthorizedOrConnected {
+                        _ = await healthKitManager.syncAllFromAppleHealth(
+                            context: sharedModelContainer.mainContext
+                        )
+                    }
+                }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {
                         timerManager.refreshNow()
                         healthKitManager.refreshAuthorizationStatus()
+                        if healthKitManager.isAuthorizedOrConnected {
+                            Task { @MainActor in
+                                _ = await healthKitManager.syncAllFromAppleHealth(
+                                    context: sharedModelContainer.mainContext
+                                )
+                            }
+                        }
                     }
                 }
         }

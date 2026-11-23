@@ -113,6 +113,27 @@ struct TimerView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Quick log weight")
 
+            if healthKitManager.todayActiveEnergyKcal > 0 {
+                HStack(spacing: 4) {
+                    Image(systemName: "flame.fill")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.orange)
+                    Text("\(Int(healthKitManager.todayActiveEnergyKcal.rounded())) kcal")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(themeManager.primaryTextColor)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule()
+                        .fill(themeManager.cardBackgroundColor)
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                        )
+                )
+            }
+
             Spacer()
 
             Button {
@@ -902,12 +923,11 @@ struct TimerView: View {
                 }
 
                 Section {
-                    Label(
-                        "Saved directly to on-device SwiftData storage.",
-                        systemImage: "checkmark.shield.fill"
+                    Toggle(
+                        "Sync with Apple Health",
+                        isOn: Bindable(themeManager).syncHealthKitAutomatically
                     )
-                    .font(.caption)
-                    .foregroundStyle(themeManager.secondaryTextColor)
+                    .tint(themeManager.accentColor)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -928,7 +948,7 @@ struct TimerView: View {
                 }
             }
         }
-        .presentationDetents([.height(250)])
+        .presentationDetents([.height(260)])
         .preferredColorScheme(.dark)
     }
 
@@ -952,6 +972,12 @@ struct TimerView: View {
         let record = WeightRecord(date: .now, weightKg: weightKg)
         modelContext.insert(record)
         try? modelContext.save()
+
+        if themeManager.syncHealthKitAutomatically {
+            Task {
+                _ = await healthKitManager.writeWeight(weightKg: weightKg, date: .now)
+            }
+        }
         showingQuickWeightSheet = false
     }
 

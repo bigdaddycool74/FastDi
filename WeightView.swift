@@ -38,8 +38,9 @@ struct WeightView: View {
     // Chart period selection
     @State private var selectedPeriod: WeightChartPeriod = .thirtyDays
 
-    // Log Weight Dual-Wheel Sheet State
+    // Log / Edit Weight Dual-Wheel Sheet State
     @State private var showingLogWeightSheet = false
+    @State private var editingWeightRecord: WeightRecord?
     @State private var selectedWholeWeight: Int = 72
     @State private var selectedTenthsWeight: Int = 4
     @State private var selectedEntryDate: Date = .now
@@ -84,6 +85,7 @@ struct WeightView: View {
                     VStack(spacing: 20) {
                         weightEntryHeaderCard
                         weightGoalSectionCard
+                        appleWatchActivityCard
                         recentWeightsSnapshotSection
                         interactiveTrendChartCard
                         loggedEntriesListSection
@@ -132,7 +134,11 @@ struct WeightView: View {
                         .tracking(0.7)
                         .foregroundStyle(themeManager.secondaryTextColor)
 
-                    if healthKitManager.isStandalone {
+                    if healthKitManager.isAuthorizedOrConnected {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.pink)
+                    } else {
                         Image(systemName: "checkmark.shield.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(themeManager.accentColor)
@@ -374,6 +380,189 @@ struct WeightView: View {
                         .minimumScaleFactor(0.8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(themeManager.cardBackgroundColor)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                )
+        )
+    }
+
+    // MARK: - 2B. Apple Watch Active Energy & Recent Workouts Card
+
+    private var appleWatchActivityCard: some View {
+        let isConnected = healthKitManager.isAuthorizedOrConnected
+        let todayKcal = Int(healthKitManager.todayActiveEnergyKcal.rounded())
+        let workouts = healthKitManager.recentWorkouts
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center) {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.pink.opacity(0.16))
+                            .frame(width: 30, height: 30)
+                        Image(systemName: "applewatch")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.pink)
+                    }
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Apple Watch & Activity")
+                            .font(.headline)
+                            .foregroundStyle(themeManager.primaryTextColor)
+                        Text(isConnected ? "Synced with Apple Health" : "Connect Apple Health to sync workouts & weight")
+                            .font(.caption2)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+                }
+
+                Spacer()
+
+                Button {
+                    Task {
+                        let result = await healthKitManager.syncAllFromAppleHealth(context: modelContext)
+                        if result.importedWeightCount > 0 {
+                            triggerHapticAndToast("Imported \(result.importedWeightCount) weight\(result.importedWeightCount == 1 ? "" : "s") from Apple Health")
+                        } else {
+                            triggerHapticAndToast("Synced Apple Health & Apple Watch activity")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if healthKitManager.isSyncing {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(themeManager.accentColor)
+                        } else {
+                            Image(systemName: isConnected ? "arrow.triangle.2.circlepath" : "heart.fill")
+                                .font(.caption2.weight(.bold))
+                        }
+                        Text(isConnected ? "Sync" : "Connect")
+                            .font(.caption.weight(.bold))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(themeManager.secondarySurfaceColor)
+                    )
+                    .foregroundStyle(isConnected ? themeManager.accentColor : .pink)
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Today's Active Calories Summary Tile
+            HStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "flame.fill")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.orange)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("TODAY'S ACTIVE ENERGY")
+                            .font(.system(size: 9, weight: .bold))
+                            .tracking(0.6)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("\(todayKcal)")
+                                .font(.system(size: 22, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(themeManager.primaryTextColor)
+                            Text("kcal")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(themeManager.secondarySurfaceColor)
+                )
+
+                HStack(spacing: 10) {
+                    Image(systemName: "figure.run")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(themeManager.accentColor)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("RECENT WORKOUTS")
+                            .font(.system(size: 9, weight: .bold))
+                            .tracking(0.6)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("\(workouts.count)")
+                                .font(.system(size: 22, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(themeManager.primaryTextColor)
+                            Text("last 14d")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(themeManager.secondarySurfaceColor)
+                )
+            }
+
+            // Recent Workouts List (Up to 3 on Dashboard)
+            if !workouts.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(Array(workouts.prefix(3))) { workout in
+                        HStack(spacing: 10) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(themeManager.accentColor.opacity(0.16))
+                                    .frame(width: 34, height: 34)
+                                Image(systemName: workout.systemIcon)
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(themeManager.accentColor)
+                            }
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(workout.activityName)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(themeManager.primaryTextColor)
+                                Text(workout.endDate.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption2)
+                                    .foregroundStyle(themeManager.secondaryTextColor)
+                            }
+
+                            Spacer()
+
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("\(workout.durationMinutes) min")
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(themeManager.primaryTextColor)
+
+                                if workout.activeEnergyKcal > 0 {
+                                    Text("\(Int(workout.activeEnergyKcal.rounded())) kcal")
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(themeManager.secondarySurfaceColor.opacity(0.75))
+                        )
+                    }
+                }
             }
         }
         .padding(18)
@@ -694,16 +883,30 @@ struct WeightView: View {
                 VStack(spacing: 8) {
                     ForEach(recentPreview) { record in
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(record.formattedWeight(in: themeManager.weightUnit))
-                                    .font(.subheadline.weight(.bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(themeManager.primaryTextColor)
+                            Button {
+                                prepareEditWeightWheelState(for: record)
+                                showingLogWeightSheet = true
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(record.formattedWeight(in: themeManager.weightUnit))
+                                            .font(.subheadline.weight(.bold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(themeManager.primaryTextColor)
 
-                                Text(record.date, format: .dateTime.month(.abbreviated).day().year().hour().minute())
-                                    .font(.caption2)
-                                    .foregroundStyle(themeManager.secondaryTextColor)
+                                        Image(systemName: "pencil")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(themeManager.secondaryTextColor)
+                                    }
+
+                                    Text(record.date, format: .dateTime.month(.abbreviated).day().year().hour().minute())
+                                        .font(.caption2)
+                                        .foregroundStyle(themeManager.secondaryTextColor)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
 
                             Spacer()
 
@@ -779,7 +982,7 @@ struct WeightView: View {
 
                 Spacer()
 
-                Text("Log Weight")
+                Text(editingWeightRecord == nil ? "Log Weight" : "Edit Weight")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(themeManager.primaryTextColor)
 
@@ -999,6 +1202,7 @@ struct WeightView: View {
     // MARK: - Analytics & Action Helpers
 
     private func prepareLogWeightWheelState() {
+        editingWeightRecord = nil
         let unit = themeManager.weightUnit
         let baseValue = latestRecord?.weight(in: unit) ?? unit.fromKilograms(themeManager.goalWeightKg)
         let rounded = (baseValue * 10.0).rounded() / 10.0
@@ -1008,6 +1212,19 @@ struct WeightView: View {
         selectedWholeWeight = whole
         selectedTenthsWeight = tenths
         selectedEntryDate = .now
+    }
+
+    private func prepareEditWeightWheelState(for record: WeightRecord) {
+        editingWeightRecord = record
+        let unit = themeManager.weightUnit
+        let baseValue = record.weight(in: unit)
+        let rounded = (baseValue * 10.0).rounded() / 10.0
+        let whole = Int(rounded.rounded(.down))
+        let tenths = max(0, min(9, Int(((rounded - Double(whole)) * 10.0).rounded())))
+
+        selectedWholeWeight = whole
+        selectedTenthsWeight = tenths
+        selectedEntryDate = record.date
     }
 
     private func prepareGoalWheelState() {
@@ -1026,10 +1243,17 @@ struct WeightView: View {
         let enteredValue = Double(selectedWholeWeight) + Double(selectedTenthsWeight) / 10.0
         let weightKg = unit.toKilograms(enteredValue)
         let clampedDate = min(selectedEntryDate, Date.now)
+        let wasEditing = (editingWeightRecord != nil)
 
-        let record = WeightRecord(date: clampedDate, weightKg: weightKg)
-        modelContext.insert(record)
+        if let editingWeightRecord {
+            editingWeightRecord.weightKg = weightKg
+            editingWeightRecord.date = clampedDate
+        } else {
+            let record = WeightRecord(date: clampedDate, weightKg: weightKg)
+            modelContext.insert(record)
+        }
         try? modelContext.save()
+        editingWeightRecord = nil
 
         // If the user backdated beyond the current chart window, automatically expand the chart window
         let daysAgo = Int(Date.now.timeIntervalSince(clampedDate) / 86_400.0)
@@ -1050,7 +1274,15 @@ struct WeightView: View {
         showingLogWeightSheet = false
 
         let formattedEntered = String(format: "%.1f %@", enteredValue, unit.rawValue)
-        triggerHapticAndToast("Saved \(formattedEntered)")
+        let actionVerb = wasEditing ? "Updated" : "Saved"
+        if themeManager.syncHealthKitAutomatically {
+            triggerHapticAndToast("\(actionVerb) \(formattedEntered) • Synced to Apple Health")
+            Task {
+                await healthKitManager.writeWeight(weightKg: weightKg, date: clampedDate)
+            }
+        } else {
+            triggerHapticAndToast("\(actionVerb) \(formattedEntered)")
+        }
     }
 
     private func triggerHapticAndToast(_ text: String) {

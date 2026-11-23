@@ -45,6 +45,9 @@ jobs:
         run: |
           xcodegen generate
           test -d FastDi.xcodeproj
+          # Verify CODE_SIGN_ENTITLEMENTS is present in generated project.pbxproj
+          grep -n "CODE_SIGN_ENTITLEMENTS" FastDi.xcodeproj/project.pbxproj
+          cat FastDi.entitlements
           # Ensure pbxproj objectVersion is compatible if runner falls back to Xcode 15
           if ! xcodebuild -version | grep -q "Xcode 16"; then
             sed -i '' 's/objectVersion = 77;/objectVersion = 56;/g' FastDi.xcodeproj/project.pbxproj
@@ -61,9 +64,10 @@ jobs:
             SYMROOT="$GITHUB_WORKSPACE/build" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
 
-      - name: Package FastDi.app and FastDiWidget.appex into FastDi.ipa
+      - name: Package FastDi.app and FastDiWidget.appex into FastDi.ipa with Embedded HealthKit Entitlements
         run: |
           APP_PATH="build/Release-iphoneos/FastDi.app"
           if [ ! -d "$APP_PATH" ]; then
@@ -90,10 +94,14 @@ jobs:
             mkdir -p Payload/FastDi.app/PlugIns
             rm -rf Payload/FastDi.app/PlugIns/FastDiWidget.appex
             cp -R "$WIDGET_PATH" Payload/FastDi.app/PlugIns/FastDiWidget.appex
-            codesign --force --sign - --entitlements FastDiWidget/FastDiWidget.entitlements Payload/FastDi.app/PlugIns/FastDiWidget.appex || true
+            codesign --force --sign - --entitlements FastDiWidget/FastDiWidget.entitlements Payload/FastDi.app/PlugIns/FastDiWidget.appex
           fi
 
-          codesign --force --sign - --entitlements FastDi.entitlements Payload/FastDi.app || true
+          # Embed FastDi.entitlements (HealthKit + App Groups) directly into Mach-O binary for third-party signers (FlareStore)
+          codesign --force --sign - --entitlements FastDi.entitlements Payload/FastDi.app
+          echo "Verifying embedded Mach-O entitlements in Payload/FastDi.app:"
+          codesign -d --entitlements :- Payload/FastDi.app
+
           ls -la Payload/FastDi.app/PlugIns/
           zip -r9 FastDi.ipa Payload
           ls -lh FastDi.ipa
