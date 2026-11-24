@@ -130,6 +130,7 @@ struct MonthlyFastSummaryGroup: Identifiable {
 
 struct HistoryView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(TimerManager.self) private var timerManager
     @Environment(ThemeManager.self) private var themeManager
     @Environment(ICloudBackupManager.self) private var iCloudBackupManager
 
@@ -1198,6 +1199,7 @@ struct HistoryView: View {
             editingRecord.isCompleted = isCompleted
             editingRecord.targetZone = peakZone.rawValue
             try? modelContext.save()
+            timerManager.updateLastCompletedFastHours(completedFastRecords.first?.durationHours ?? hours)
             iCloudBackupManager.scheduleAutoBackup(context: modelContext)
             triggerHapticAndToast("Updated fast (\(editingRecord.formattedDurationShort))")
         } else {
@@ -1209,6 +1211,7 @@ struct HistoryView: View {
             )
             modelContext.insert(newRecord)
             try? modelContext.save()
+            timerManager.updateLastCompletedFastHours(newRecord.durationHours)
             iCloudBackupManager.scheduleAutoBackup(context: modelContext)
             triggerHapticAndToast("Logged \(newRecord.formattedDurationShort) fast")
         }
@@ -1219,6 +1222,8 @@ struct HistoryView: View {
     private func deleteFastRecord(_ record: FastRecord) {
         modelContext.delete(record)
         try? modelContext.save()
+        let remainingLatest = completedFastRecords.first { $0.id != record.id }?.durationHours
+        timerManager.updateLastCompletedFastHours(remainingLatest)
         iCloudBackupManager.scheduleAutoBackup(context: modelContext)
         triggerHapticAndToast("Deleted fast record")
     }
@@ -1244,6 +1249,7 @@ struct HistoryView: View {
 #if DEBUG
 #Preview("HistoryView") {
     HistoryView()
+        .environment(TimerManager())
         .environment(ThemeManager())
         .environment(ICloudBackupManager())
         .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)

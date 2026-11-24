@@ -218,13 +218,14 @@ struct RingPhaseMilestone: Identifiable, Equatable {
 @Observable
 final class TimerManager {
     private enum StorageKeys {
-        static let appGroupSuiteName = "group.com.bigdaddycool74.FastDi"
+        static let appGroupSuiteName = "group.07ebc045030d1934.1"
         static let widgetPayloadJSON = "fasting.widgetPayloadJSON"
         static let activeFastStartDate = "fasting.activeFastStartDate"
         static let targetFastHours = "fasting.targetFastHours"
         static let hasCustomTargetHours = "fasting.hasCustomTargetHours"
         static let targetFastZone = "fasting.targetFastZone"
         static let selectedPresetId = "fasting.selectedPresetId"
+        static let lastCompletedFastHours = "fasting.lastCompletedFastHours"
     }
 
     /// Reference 24-hour metabolic milestone cycle used for ring progression in open-ended Flexi mode.
@@ -274,8 +275,22 @@ final class TimerManager {
     /// Live reference clock updated every second to drive SwiftUI observation of `now - startDate`.
     private(set) var now: Date = .now
 
+    /// Duration in hours of the most recently completed fast (displayed on Lock Screen widget when idle).
+    private(set) var lastCompletedFastHours: Double? {
+        didSet {
+            if let hours = lastCompletedFastHours, hours > 0 {
+                defaults.set(hours, forKey: StorageKeys.lastCompletedFastHours)
+            } else {
+                defaults.removeObject(forKey: StorageKeys.lastCompletedFastHours)
+            }
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+
+        let savedLastCompleted = defaults.double(forKey: StorageKeys.lastCompletedFastHours)
+        self.lastCompletedFastHours = savedLastCompleted > 0 ? savedLastCompleted : nil
 
         let hasGoal = defaults.bool(forKey: StorageKeys.hasCustomTargetHours)
         let savedHours = defaults.double(forKey: StorageKeys.targetFastHours)
@@ -440,10 +455,17 @@ final class TimerManager {
         context.insert(record)
         try? context.save()
 
+        lastCompletedFastHours = elapsedHoursAtEnd
         activeFastStartDate = nil
         now = .now
         syncWidgetSharedState()
         return record
+    }
+
+    /// Updates the most recently completed fast duration and immediately syncs the App Group widget state.
+    func updateLastCompletedFastHours(_ hours: Double?) {
+        lastCompletedFastHours = hours
+        syncWidgetSharedState(reloadTimeline: true)
     }
 
     /// Discards the currently running fast without saving a record.
@@ -459,111 +481,31 @@ final class TimerManager {
         syncWidgetSharedState()
     }
 
-    // MARK: - Multi-Channel Shared Widget State Sync (Keychain + App Group Container File + UserDefaults)
+    // MARK: - App Group SharedFastState Sync (group.07ebc045030d1934.1)
 
-    /// Candidate App Group identifiers (covers both default and FlareStore-rewritten bundle IDs).
-    private static var candidateAppGroupIDs: [String] {
-        var groups: [String] = [StorageKeys.appGroupSuiteName]
-        if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
-            let dynamicGroup = "group.\(bundleId)"
-            if !groups.contains(dynamicGroup) {
-                groups.append(dynamicGroup)
-            }
-            let lowerGroup = "group.\(bundleId.lowercased())"
-            if !groups.contains(lowerGroup) {
-                groups.append(lowerGroup)
-            }
-        }
-        return groups
-    }
-
-    /// Writes lightweight JSON and key-value state across all 3 inter-process channels:
-    /// 1) Shared Keychain (`kSecClassGenericPassword`, shared automatically across host app & widget under same FlareStore certificate/Team ID)
-    /// 2) Shared App Group Container JSON file (`fastdi_widget_state.json`)
-    /// 3) Shared `UserDefaults(suiteName:)` across default and dynamic App Group IDs
-    /// Then triggers `WidgetCenter.shared.reloadAllTimelines()`.
+    /// Writes `SharedFastState` into `UserDefaults(suiteName: "group.07ebc045030d1934.1")`
+    /// (plus shared container JSON file & Keychain fallback) and calls `WidgetCenter.shared.reloadAllTimelines()`.
     func syncWidgetSharedState(reloadTimeline: Bool = true) {
         let stageInfo = Self.widgetStageMetadata(forElapsedHours: elapsedHours, isFasting: isFasting)
-        let resolvedGoalHours = targetFastHours ?? 0.0
-        let resolvedFastType: String = {
+        let resolvedGoalHours = targetFastHours ?? 16.0
+        let resolvedProtocolName: String = {
             if isFlexiMode { return "Flexi" }
             if selectedPresetId == "24:0" { return "OMAD" }
             if !selectedPresetId.isEmpty { return selectedPresetId }
-            return "\(Int(resolvedGoalHours))h"
+            return "\(Int(resolvedGoalHours.rounded()))h"
         }()
 
-        let payload = WidgetFastStatePayload(
+        let sharedState = SharedFastState(
             isFasting: isFasting,
             startDate: activeFastStartDate,
             goalHours: resolvedGoalHours,
-            fastType: resolvedFastType,
+            protocolName: resolvedProtocolName,
             currentStage: stageInfo.title,
-            stageColorHex: stageInfo.colorHex
+            stageColorHex: stageInfo.colorHex,
+            lastCompletedFastHours: lastCompletedFastHours
         )
 
-        guard let encodedData = try? JSONEncoder().encode(payload) else { return }
-
-        // Channel 1: Shared Keychain item (works under FlareStore signing certificates even when App Group containers are remapped)
-        Self.writePayloadToSharedKeychain(encodedData)
-
-        // Channel 2: App Group Shared Container File (`fastdi_widget_state.json`)
-        for groupID in Self.candidateAppGroupIDs {
-            if let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
-                let fileURL = containerURL.appendingPathComponent("fastdi_widget_state.json")
-                try? encodedData.write(to: fileURL, options: [.atomic])
-            }
-        }
-
-        // Channel 3: Shared UserDefaults across all candidate App Group suite names + standard defaults
-        var targetStores: [UserDefaults] = [defaults]
-        for groupID in Self.candidateAppGroupIDs {
-            if let suite = UserDefaults(suiteName: groupID) {
-                targetStores.append(suite)
-            }
-        }
-
-        for store in targetStores {
-            store.set(payload.isFasting, forKey: "isFasting")
-            if let startDate = payload.startDate {
-                store.set(startDate.timeIntervalSince1970, forKey: "startDate")
-            } else {
-                store.removeObject(forKey: "startDate")
-            }
-            store.set(payload.goalHours, forKey: "goalHours")
-            store.set(payload.fastType, forKey: "fastType")
-            store.set(payload.currentStage, forKey: "currentStage")
-            store.set(payload.stageColorHex, forKey: "stageColorHex")
-            store.set(encodedData, forKey: StorageKeys.widgetPayloadJSON)
-            store.synchronize()
-        }
-
-        if reloadTimeline {
-            #if canImport(WidgetKit)
-            WidgetCenter.shared.reloadTimelines(ofKind: "FastDiWidget")
-            WidgetCenter.shared.reloadAllTimelines()
-            #endif
-        }
-    }
-
-    private static func writePayloadToSharedKeychain(_ data: Data) {
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.fastdi.shared.widget.v1",
-            kSecAttrAccount as String: "activeFastPayload"
-        ]
-
-        let attributesToUpdate: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
-        ]
-
-        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributesToUpdate as CFDictionary)
-        if updateStatus == errSecItemNotFound {
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            _ = SecItemAdd(addQuery as CFDictionary, nil)
-        }
+        SharedFastState.save(sharedState, reloadTimelines: reloadTimeline)
     }
 
     private static func widgetStageMetadata(forElapsedHours hours: Double, isFasting: Bool) -> (title: String, colorHex: String) {

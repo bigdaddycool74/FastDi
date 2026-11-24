@@ -10,7 +10,7 @@
     <string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
     <key>com.apple.security.application-groups</key>
     <array>
-        <string>group.com.bigdaddycool74.FastDi</string>
+        <string>group.07ebc045030d1934.1</string>
     </array>
 </dict>
 </plist>

@@ -13,8 +13,8 @@ settings:
     SWIFT_VERSION: "5.9"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "0.0.5"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "0.0.6"
+    CURRENT_PROJECT_VERSION: "6"
     CODE_SIGN_IDENTITY: ""
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
@@ -36,7 +36,7 @@ targets:
       - path: Managers
       - path: FastDi/Assets.xcassets
     dependencies:
-      - target: FastDiWidget
+      - target: FastDiWidgetExtension
         embed: true
         codeSign: false
     info:
@@ -67,7 +67,7 @@ targets:
         com.apple.developer.healthkit.access: []
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
         com.apple.security.application-groups:
-          - group.com.bigdaddycool74.FastDi
+          - group.07ebc045030d1934.1
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bigdaddycool74.FastDi
@@ -86,12 +86,13 @@ targets:
         Release:
           ENABLE_PREVIEWS: "NO"
 
-  FastDiWidget:
+  FastDiWidgetExtension:
     type: app-extension
     platform: iOS
     deploymentTarget: "17.0"
     sources:
       - path: FastDiWidget
+      - path: Models/SharedFastState.swift
     info:
       path: FastDiWidget/Info.plist
       properties:
@@ -105,17 +106,17 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
-      path: FastDiWidget/FastDiWidget.entitlements
+      path: FastDiWidgetExtension.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.com.bigdaddycool74.FastDi
+          - group.07ebc045030d1934.1
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.bigdaddycool74.FastDi.FastDiWidget
-        PRODUCT_NAME: FastDiWidget
+        PRODUCT_BUNDLE_IDENTIFIER: com.bigdaddycool74.FastDi.widget
+        PRODUCT_NAME: FastDiWidgetExtension
         INFOPLIST_FILE: FastDiWidget/Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
-        CODE_SIGN_ENTITLEMENTS: FastDiWidget/FastDiWidget.entitlements
+        CODE_SIGN_ENTITLEMENTS: FastDiWidgetExtension.entitlements
         SKIP_INSTALL: "YES"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
         CODE_SIGN_IDENTITY: ""
@@ -133,4 +134,4 @@ schemes:
     build:
       targets:
         FastDi: all
-        FastDiWidget: all
+        FastDiWidgetExtension: all

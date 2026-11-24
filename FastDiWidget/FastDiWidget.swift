@@ -1,17 +1,5 @@
-import Security
 import SwiftUI
 import WidgetKit
-
-// MARK: - Shared Payload Model
-
-private struct SharedWidgetFastPayload: Codable {
-    let isFasting: Bool
-    let startDate: Date?
-    let goalHours: Double
-    let fastType: String
-    let currentStage: String
-    let stageColorHex: String
-}
 
 // MARK: - Timeline Entry
 
@@ -20,9 +8,10 @@ struct FastDiWidgetEntry: TimelineEntry {
     let isFasting: Bool
     let startDate: Date?
     let goalHours: Double
-    let fastType: String
+    let protocolName: String
     let currentStage: String
     let stageColorHex: String
+    let lastCompletedFastHours: Double?
 
     var elapsedSeconds: TimeInterval {
         guard isFasting, let startDate else { return 0 }
@@ -33,29 +22,54 @@ struct FastDiWidgetEntry: TimelineEntry {
         elapsedSeconds / 3600.0
     }
 
-    /// Ring progress (`0.0 ... 1.0`) against `goalHours` (or 24h metabolic cycle when in Flexi mode).
-    var progress: Double {
-        guard isFasting else { return 0 }
-        let target = goalHours > 0 ? goalHours : 24.0
-        return min(1.0, max(0.0, elapsedHours / target))
+    /// Target hours used for progress gauge (`goalHours` when set, or `16.0` default in Flexi mode).
+    var effectiveGoalHours: Double {
+        goalHours > 0 ? goalHours : 16.0
     }
 
+    /// Clamped progress (`0.0 ... 1.0`) toward the fasting goal.
+    var progress: Double {
+        guard isFasting else { return 0.0 }
+        return min(1.0, max(0.0, elapsedHours / effectiveGoalHours))
+    }
+
+    /// Short centered goal label (e.g., `"16h"`, `"18h"`, `"24h"`).
+    var goalLabel: String {
+        "\(Int(effectiveGoalHours.rounded()))h"
+    }
+
+    /// Badge text for Home Screen widget (`"16h"` or `"Flexi"`).
     var badgeText: String {
         if goalHours > 0 {
-            return "\(Int(goalHours))h"
+            return "\(Int(goalHours.rounded()))h"
         }
-        return fastType.isEmpty ? "Flexi" : fastType
+        return protocolName.isEmpty ? "16h" : protocolName
+    }
+
+    /// Formatted string for last completed fast duration or configured goal when idle.
+    var idleSubtitleText: String {
+        if let lastHours = lastCompletedFastHours, lastHours > 0 {
+            let totalMinutes = Int((lastHours * 60.0).rounded())
+            let h = totalMinutes / 60
+            let m = totalMinutes % 60
+            return m > 0 ? "Last fast: \(h)h \(m)m" : "Last fast: \(h)h"
+        }
+        if goalHours > 0 {
+            return "Goal: \(Int(goalHours.rounded()))h (\(protocolName))"
+        }
+        return "Goal: 16h (\(protocolName.isEmpty ? "Flexi" : protocolName))"
     }
 
     static var placeholderActive: FastDiWidgetEntry {
         FastDiWidgetEntry(
             date: .now,
             isFasting: true,
-            startDate: Date.now.addingTimeInterval(-(21 * 3600 + 18 * 60)),
-            goalHours: 0,
-            fastType: "Flexi",
-            currentStage: "Deep Ketosis",
-            stageColorHex: "#A855F7"
+            startDate: Date.now.addingTimeInterval(-(12 * 3600 + 24 * 60)),
+            goalHours: 16,
+            protocolName: "16:8",
+            currentStage: "Catabolic",
+            stageColorHex: "#F59E0B",
+            lastCompletedFastHours: 18.5
         )
     }
 
@@ -64,10 +78,11 @@ struct FastDiWidgetEntry: TimelineEntry {
             date: .now,
             isFasting: false,
             startDate: nil,
-            goalHours: 0,
-            fastType: "Flexi",
+            goalHours: 16,
+            protocolName: "16:8",
             currentStage: "Ready to Fast",
-            stageColorHex: "#9CA3AF"
+            stageColorHex: "#9CA3AF",
+            lastCompletedFastHours: nil
         )
     }
 }
@@ -75,9 +90,6 @@ struct FastDiWidgetEntry: TimelineEntry {
 // MARK: - Timeline Provider
 
 struct FastDiWidgetProvider: TimelineProvider {
-    private static let appGroupSuiteName = "group.com.bigdaddycool74.FastDi"
-    private static let payloadKey = "fasting.widgetPayloadJSON"
-
     func placeholder(in context: Context) -> FastDiWidgetEntry {
         .placeholderActive
     }
@@ -96,25 +108,22 @@ struct FastDiWidgetProvider: TimelineProvider {
 
         guard currentEntry.isFasting, let startDate = currentEntry.startDate else {
             let idleReload = Calendar.current.date(byAdding: .minute, value: 15, to: now) ?? now.addingTimeInterval(900)
-            let timeline = Timeline(entries: [currentEntry], policy: .after(idleReload))
-            completion(timeline)
+            completion(Timeline(entries: [currentEntry], policy: .after(idleReload)))
             return
         }
 
-        // Generate entries at upcoming 15-minute intervals and metabolic stage transitions
-        // so the progress ring and stage title/color stay fresh while Text(startDate, style: .timer) ticks every second.
+        // Schedule entries every 10 minutes over the next 4 hours + exact metabolic phase transition timestamps
+        // so Lock Screen Gauge / ProgressView stays accurate while Text(startDate, style: .timer) ticks live every second.
         var scheduledDates: Set<Date> = [now]
 
-        // 15-minute progress ring increments for the next 6 hours
         for step in 1...24 {
-            if let future = Calendar.current.date(byAdding: .minute, value: step * 15, to: now) {
+            if let future = Calendar.current.date(byAdding: .minute, value: step * 10, to: now) {
                 scheduledDates.insert(future)
             }
         }
 
-        // Exact metabolic stage transition hours relative to startDate
-        let milestoneHours: [Double] = [4, 16, 24, 72]
-        for hour in milestoneHours {
+        let milestoneHours: [Double] = [4, 12, 16, 18, 24, 48, 72, currentEntry.effectiveGoalHours]
+        for hour in milestoneHours where hour > 0 {
             let milestoneDate = startDate.addingTimeInterval(hour * 3600.0)
             if milestoneDate > now {
                 scheduledDates.insert(milestoneDate)
@@ -130,9 +139,10 @@ struct FastDiWidgetProvider: TimelineProvider {
                 isFasting: true,
                 startDate: startDate,
                 goalHours: currentEntry.goalHours,
-                fastType: currentEntry.fastType,
+                protocolName: currentEntry.protocolName,
                 currentStage: stage.title,
-                stageColorHex: stage.colorHex
+                stageColorHex: stage.colorHex,
+                lastCompletedFastHours: currentEntry.lastCompletedFastHours
             )
         }
 
@@ -140,121 +150,33 @@ struct FastDiWidgetProvider: TimelineProvider {
         completion(Timeline(entries: entries, policy: .after(nextReload)))
     }
 
-    /// Dynamically discovers all candidate App Group identifiers, including when FlareStore rewrites the bundle ID prefix.
-    private static var candidateAppGroupIDs: [String] {
-        var groups: [String] = [appGroupSuiteName]
-        if let widgetBundleId = Bundle.main.bundleIdentifier, !widgetBundleId.isEmpty {
-            let hostBundleId: String
-            if let range = widgetBundleId.range(of: ".FastDiWidget", options: [.backwards, .caseInsensitive]) {
-                hostBundleId = String(widgetBundleId[..<range.lowerBound])
-            } else {
-                hostBundleId = widgetBundleId
-            }
-            for candidate in ["group.\(hostBundleId)", "group.\(hostBundleId.lowercased())"] {
-                if !groups.contains(candidate) {
-                    groups.append(candidate)
-                }
-            }
-        }
-        return groups
-    }
-
     private func loadEntry(at referenceDate: Date) -> FastDiWidgetEntry {
-        // 1. Try Shared Keychain (works across host app and widget extension signed by the same FlareStore certificate/Team ID)
-        if let keychainData = Self.readPayloadFromSharedKeychain(),
-           let decoded = try? JSONDecoder().decode(SharedWidgetFastPayload.self, from: keychainData) {
-            return makeEntry(from: decoded, at: referenceDate)
-        }
-
-        // 2. Try App Group Shared Container File (`fastdi_widget_state.json`) across all candidate group IDs
-        for groupID in Self.candidateAppGroupIDs {
-            if let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
-                let fileURL = containerURL.appendingPathComponent("fastdi_widget_state.json")
-                if let fileData = try? Data(contentsOf: fileURL),
-                   let decoded = try? JSONDecoder().decode(SharedWidgetFastPayload.self, from: fileData) {
-                    return makeEntry(from: decoded, at: referenceDate)
-                }
-            }
-        }
-
-        // 3. Try Shared UserDefaults across all candidate App Group suite names
-        var candidateDefaults: [UserDefaults] = []
-        for groupID in Self.candidateAppGroupIDs {
-            if let suite = UserDefaults(suiteName: groupID) {
-                candidateDefaults.append(suite)
-            }
-        }
-        candidateDefaults.append(.standard)
-
-        for store in candidateDefaults {
-            if let data = store.data(forKey: Self.payloadKey),
-               let decoded = try? JSONDecoder().decode(SharedWidgetFastPayload.self, from: data) {
-                return makeEntry(from: decoded, at: referenceDate)
-            }
-
-            let isFasting = store.bool(forKey: "isFasting")
-            let startTimestamp = store.double(forKey: "startDate")
-            if isFasting && startTimestamp > 0 {
-                let startDate = Date(timeIntervalSince1970: startTimestamp)
-                let goalHours = store.double(forKey: "goalHours")
-                let fastType = store.string(forKey: "fastType") ?? "Flexi"
-                let elapsedH = max(0, referenceDate.timeIntervalSince(startDate)) / 3600.0
-                let stage = Self.resolveStage(forElapsedHours: elapsedH)
-                return FastDiWidgetEntry(
-                    date: referenceDate,
-                    isFasting: true,
-                    startDate: startDate,
-                    goalHours: goalHours,
-                    fastType: fastType,
-                    currentStage: stage.title,
-                    stageColorHex: stage.colorHex
-                )
-            }
-        }
-
-        return .idleSample
-    }
-
-    private func makeEntry(from decoded: SharedWidgetFastPayload, at referenceDate: Date) -> FastDiWidgetEntry {
-        if decoded.isFasting, let start = decoded.startDate {
-            let elapsedH = max(0, referenceDate.timeIntervalSince(start)) / 3600.0
-            let dynamicStage = Self.resolveStage(forElapsedHours: elapsedH)
+        let state = SharedFastState.load()
+        if state.isFasting, let startDate = state.startDate {
+            let elapsedH = max(0, referenceDate.timeIntervalSince(startDate)) / 3600.0
+            let stage = Self.resolveStage(forElapsedHours: elapsedH)
             return FastDiWidgetEntry(
                 date: referenceDate,
                 isFasting: true,
-                startDate: start,
-                goalHours: decoded.goalHours,
-                fastType: decoded.fastType,
-                currentStage: dynamicStage.title,
-                stageColorHex: dynamicStage.colorHex
+                startDate: startDate,
+                goalHours: state.goalHours,
+                protocolName: state.protocolName,
+                currentStage: stage.title,
+                stageColorHex: stage.colorHex,
+                lastCompletedFastHours: state.lastCompletedFastHours
             )
         } else {
             return FastDiWidgetEntry(
                 date: referenceDate,
                 isFasting: false,
                 startDate: nil,
-                goalHours: decoded.goalHours,
-                fastType: decoded.fastType,
+                goalHours: state.goalHours,
+                protocolName: state.protocolName,
                 currentStage: "Ready to Fast",
-                stageColorHex: "#9CA3AF"
+                stageColorHex: "#9CA3AF",
+                lastCompletedFastHours: state.lastCompletedFastHours
             )
         }
-    }
-
-    private static func readPayloadFromSharedKeychain() -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.fastdi.shared.widget.v1",
-            kSecAttrAccount as String: "activeFastPayload",
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else {
-            return nil
-        }
-        return data
     }
 
     private static func resolveStage(forElapsedHours hours: Double) -> (title: String, colorHex: String) {
@@ -273,18 +195,123 @@ struct FastDiWidgetProvider: TimelineProvider {
     }
 }
 
-// MARK: - Glanceable SystemSmall Widget View
+// MARK: - Root Adaptive Widget Entry View (Lock Screen + Home Screen)
 
 struct FastDiWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
     var entry: FastDiWidgetEntry
+
+    var body: some View {
+        switch family {
+        case .accessoryCircular:
+            lockScreenCircularView
+                .containerBackground(.fill.tertiary, for: .widget)
+
+        case .accessoryRectangular:
+            lockScreenRectangularView
+                .containerBackground(.fill.tertiary, for: .widget)
+
+        default:
+            homeScreenSystemSmallView
+                .containerBackground(for: .widget) {
+                    Color.black
+                }
+        }
+    }
+
+    // MARK: - 1. Fasty-Style Lock Screen Circular Widget (.accessoryCircular)
+
+    private var lockScreenCircularView: some View {
+        Group {
+            if entry.isFasting {
+                Gauge(value: entry.progress, in: 0.0...1.0) {
+                    Image(systemName: "flame.fill")
+                } currentValueLabel: {
+                    Text(entry.goalLabel)
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .minimumScaleFactor(0.7)
+                }
+                .gaugeStyle(.accessoryCircularCapacity)
+            } else {
+                Gauge(value: 0.0, in: 0.0...1.0) {
+                    Text(entry.goalLabel)
+                } currentValueLabel: {
+                    VStack(spacing: 1) {
+                        Image(systemName: "flame")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(entry.goalLabel)
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                    }
+                }
+                .gaugeStyle(.accessoryCircularCapacity)
+            }
+        }
+    }
+
+    // MARK: - 2. Fasty-Style Lock Screen Rectangular Widget (.accessoryRectangular)
+
+    private var lockScreenRectangularView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if entry.isFasting, let startDate = entry.startDate {
+                // Top Row: Status and Target (e.g. "Fasting. Goal: 16h")
+                HStack(spacing: 4) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("Fasting. Goal: \(entry.goalLabel)")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                }
+                .widgetAccentable()
+
+                // Middle Row: Horizontal Linear Progress Bar
+                ProgressView(value: entry.progress, total: 1.0)
+                    .progressViewStyle(.linear)
+
+                // Bottom Row: Live Ticking Elapsed Timer (Text(startDate, style: .timer))
+                HStack(spacing: 4) {
+                    Text(startDate, style: .timer)
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+
+                    Spacer(minLength: 2)
+
+                    Text("\(Int((entry.progress * 100.0).rounded()))%")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                // Resting / Idle State
+                HStack(spacing: 4) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("Ready to fast")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                }
+                .widgetAccentable()
+
+                ProgressView(value: 0.0, total: 1.0)
+                    .progressViewStyle(.linear)
+
+                Text(entry.idleSubtitleText)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - 3. Home Screen SystemSmall Widget (.systemSmall)
 
     private var stageColor: Color {
         Color(widgetHex: entry.stageColorHex)
     }
 
-    var body: some View {
+    private var homeScreenSystemSmallView: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Top Header: Goal Pill on Left + Progress Ring Indicator on Right
             HStack(alignment: .center) {
                 Text(entry.badgeText)
                     .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -334,7 +361,6 @@ struct FastDiWidgetEntryView: View {
 
             Spacer(minLength: 8)
 
-            // Center: Metabolic Stage Label Highlighted in Stage Accent Color
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.isFasting ? "METABOLIC ZONE" : "STATUS")
                     .font(.system(size: 9, weight: .bold))
@@ -350,7 +376,6 @@ struct FastDiWidgetEntryView: View {
 
             Spacer(minLength: 6)
 
-            // Bottom: Live Elapsed Fasting Counter using iOS Native Dynamic Timer View
             if entry.isFasting, let startDate = entry.startDate {
                 Text(startDate, style: .timer)
                     .font(.system(size: 26, weight: .bold, design: .rounded))
@@ -367,13 +392,10 @@ struct FastDiWidgetEntryView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .containerBackground(for: .widget) {
-            Color.black
-        }
     }
 }
 
-// MARK: - Widget Configuration & Bundle
+// MARK: - Widget Configuration
 
 @main
 struct FastDiWidget: Widget {
@@ -383,9 +405,13 @@ struct FastDiWidget: Widget {
         StaticConfiguration(kind: kind, provider: FastDiWidgetProvider()) { entry in
             FastDiWidgetEntryView(entry: entry)
         }
-        .configurationDisplayName("FastDi Timer")
-        .description("Glanceable AMOLED fasting timer and live metabolic stage tracker.")
-        .supportedFamilies([.systemSmall])
+        .configurationDisplayName("FastDi Fasting Timer")
+        .description("Fasty-style Lock Screen circular & rectangular widgets and AMOLED Home Screen fasting timer.")
+        .supportedFamilies([
+            .accessoryCircular,
+            .accessoryRectangular,
+            .systemSmall
+        ])
     }
 }
 

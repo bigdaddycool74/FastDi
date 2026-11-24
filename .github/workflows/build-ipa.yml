@@ -45,9 +45,10 @@ jobs:
         run: |
           xcodegen generate
           test -d FastDi.xcodeproj
-          # Verify CODE_SIGN_ENTITLEMENTS is present in generated project.pbxproj
+          # Verify CODE_SIGN_ENTITLEMENTS is present in generated project.pbxproj for both app and widget
           grep -n "CODE_SIGN_ENTITLEMENTS" FastDi.xcodeproj/project.pbxproj
           cat FastDi.entitlements
+          cat FastDiWidgetExtension.entitlements
           # Ensure pbxproj objectVersion is compatible if runner falls back to Xcode 15
           if ! xcodebuild -version | grep -q "Xcode 16"; then
             sed -i '' 's/objectVersion = 77;/objectVersion = 56;/g' FastDi.xcodeproj/project.pbxproj
@@ -67,7 +68,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES
 
-      - name: Package FastDi.app and FastDiWidget.appex into FastDi.ipa with Embedded HealthKit & iCloud KVS Entitlements
+      - name: Package FastDi.app and FastDiWidgetExtension.appex into FastDi.ipa with Embedded Entitlements
         run: |
           APP_PATH="build/Release-iphoneos/FastDi.app"
           if [ ! -d "$APP_PATH" ]; then
@@ -79,9 +80,9 @@ jobs:
             exit 1
           fi
 
-          WIDGET_PATH="build/Release-iphoneos/FastDiWidget.appex"
+          WIDGET_PATH="build/Release-iphoneos/FastDiWidgetExtension.appex"
           if [ ! -d "$WIDGET_PATH" ]; then
-            WIDGET_PATH=$(find build ~/Library/Developer/Xcode/DerivedData -name "FastDiWidget.appex" -path "*/Release-iphoneos/*" -type d | head -n 1)
+            WIDGET_PATH=$(find build ~/Library/Developer/Xcode/DerivedData -name "FastDiWidgetExtension.appex" -path "*/Release-iphoneos/*" -type d | head -n 1)
           fi
 
           echo "Packaging app bundle from: $APP_PATH"
@@ -92,12 +93,17 @@ jobs:
           if [ -n "$WIDGET_PATH" ] && [ -d "$WIDGET_PATH" ]; then
             echo "Embedding WidgetKit extension from: $WIDGET_PATH"
             mkdir -p Payload/FastDi.app/PlugIns
-            rm -rf Payload/FastDi.app/PlugIns/FastDiWidget.appex
-            cp -R "$WIDGET_PATH" Payload/FastDi.app/PlugIns/FastDiWidget.appex
-            codesign --force --sign - --entitlements FastDiWidget/FastDiWidget.entitlements Payload/FastDi.app/PlugIns/FastDiWidget.appex
+            rm -rf Payload/FastDi.app/PlugIns/FastDiWidgetExtension.appex Payload/FastDi.app/PlugIns/FastDiWidget.appex
+            cp -R "$WIDGET_PATH" Payload/FastDi.app/PlugIns/FastDiWidgetExtension.appex
+            codesign --force --sign - --entitlements FastDiWidgetExtension.entitlements Payload/FastDi.app/PlugIns/FastDiWidgetExtension.appex
+            echo "Verifying embedded Mach-O entitlements in Payload/FastDi.app/PlugIns/FastDiWidgetExtension.appex:"
+            codesign -d --entitlements :- Payload/FastDi.app/PlugIns/FastDiWidgetExtension.appex
+          else
+            echo "Error: Could not locate compiled FastDiWidgetExtension.appex"
+            exit 1
           fi
 
-          # Embed FastDi.entitlements (HealthKit + iCloud KVS + App Groups) directly into Mach-O binary for third-party signers (FlareStore)
+          # Embed FastDi.entitlements (HealthKit + iCloud KVS + App Group group.07ebc045030d1934.1) directly into Mach-O binary for third-party signers (FlareStore / Feather)
           codesign --force --sign - --entitlements FastDi.entitlements Payload/FastDi.app
           echo "Verifying embedded Mach-O entitlements in Payload/FastDi.app:"
           codesign -d --entitlements :- Payload/FastDi.app
