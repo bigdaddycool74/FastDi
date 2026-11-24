@@ -30,6 +30,7 @@ struct WeightView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
     @Environment(HealthKitManager.self) private var healthKitManager
+    @Environment(ICloudBackupManager.self) private var iCloudBackupManager
 
     /// Chronologically ascending query (`SortDescriptor(\WeightRecord.date)`).
     @Query(sort: [SortDescriptor(\WeightRecord.date, order: .forward)])
@@ -1253,6 +1254,7 @@ struct WeightView: View {
             modelContext.insert(record)
         }
         try? modelContext.save()
+        iCloudBackupManager.scheduleAutoBackup(context: modelContext)
         editingWeightRecord = nil
 
         // If the user backdated beyond the current chart window, automatically expand the chart window
@@ -1607,6 +1609,7 @@ struct WeightFullHistoryView: View {
     WeightView()
         .environment(ThemeManager())
         .environment(HealthKitManager())
+        .environment(ICloudBackupManager())
         .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)
 }
 #endif

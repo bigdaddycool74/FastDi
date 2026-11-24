@@ -22,6 +22,7 @@ struct SettingsView: View {
     @Environment(TimerManager.self) private var timerManager
     @Environment(ThemeManager.self) private var themeManager
     @Environment(HealthKitManager.self) private var healthKitManager
+    @Environment(ICloudBackupManager.self) private var iCloudBackupManager
 
     @Query(sort: [SortDescriptor(\FastRecord.startDate, order: .reverse)])
     private var fastRecords: [FastRecord]
@@ -46,6 +47,7 @@ struct SettingsView: View {
 
     var body: some View {
         @Bindable var bindableTheme = themeManager
+        @Bindable var bindableICloud = iCloudBackupManager
 
         NavigationStack {
             ZStack(alignment: .top) {
@@ -58,6 +60,7 @@ struct SettingsView: View {
                         unitsAndFastingDefaultsSection(bindableTheme: $bindableTheme)
                         milestoneNotificationsSection(bindableTheme: $bindableTheme)
                         appleHealthSection(bindableTheme: $bindableTheme)
+                        iCloudBackupAndRestoreSection(bindableICloud: $bindableICloud)
                         dataStorageAndPrivacySection
                         aboutFooterSection
                     }
@@ -674,6 +677,274 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - 3C. iCloud Key-Value Store Backup & Restore Section
+
+    private func iCloudBackupAndRestoreSection(bindableICloud: Bindable<ICloudBackupManager>) -> some View {
+        let hasBackup = iCloudBackupManager.hasCloudBackup || iCloudBackupManager.lastBackupDate != nil
+        let usageFraction = iCloudBackupManager.quotaUsageFraction
+
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(title: "ICLOUD BACKUP & RESTORE", icon: "icloud.and.arrow.up.fill")
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.cyan.opacity(0.16))
+                            .frame(width: 38, height: 38)
+                        Image(systemName: hasBackup ? "checkmark.icloud.fill" : "icloud.fill")
+                            .foregroundStyle(.cyan)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("iCloud Key-Value Backup")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.primaryTextColor)
+                        Text("Fasts, weight logs, active timer & settings")
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(hasBackup ? Color.green : Color.cyan)
+                            .frame(width: 7, height: 7)
+                        Text(hasBackup ? "Synced" : "Ready")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(hasBackup ? Color.green : Color.cyan)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill((hasBackup ? Color.green : Color.cyan).opacity(0.14))
+                    )
+                }
+
+                // Payload Size & Quota Indicator Bar (e.g. X KB / 1,024 KB used)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        HStack(spacing: 5) {
+                            Image(systemName: "externaldrive.fill.badge.icloud")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.cyan)
+                            Text(iCloudBackupManager.formattedQuotaUsage)
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(themeManager.primaryTextColor)
+                        }
+
+                        Spacer()
+
+                        if let savings = iCloudBackupManager.compressionSavingsLabel {
+                            Text(savings)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.cyan)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.cyan.opacity(0.14))
+                                )
+                        }
+                    }
+
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(themeManager.secondarySurfaceColor)
+                                .frame(height: 6)
+
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [.cyan, themeManager.accentColor],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(
+                                    width: max(iCloudBackupManager.compressedPayloadBytes > 0 ? 10 : 0, geo.size.width * usageFraction),
+                                    height: 6
+                                )
+                        }
+                    }
+                    .frame(height: 6)
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(themeManager.secondarySurfaceColor.opacity(0.65))
+                )
+
+                // Cloud Snapshot Counts & Timestamp
+                HStack(spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(themeManager.accentColor)
+                        Text("Cloud Fasts: \(max(iCloudBackupManager.cloudFastsCount, fastRecords.count))")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(themeManager.primaryTextColor)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(themeManager.secondarySurfaceColor)
+                    )
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "scalemass.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.cyan)
+                        Text("Cloud Weights: \(max(iCloudBackupManager.cloudWeightsCount, weightRecords.count))")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(themeManager.primaryTextColor)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(themeManager.secondarySurfaceColor)
+                    )
+
+                    Spacer()
+                }
+
+                if let lastBackup = iCloudBackupManager.lastBackupDate {
+                    Text("Last iCloud backup: \(lastBackup.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(themeManager.secondaryTextColor)
+                } else {
+                    Text("No iCloud snapshot saved yet • Tap 'Back Up Now' below")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(themeManager.secondaryTextColor)
+                }
+
+                Text(iCloudBackupManager.statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(themeManager.secondaryTextColor)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let err = iCloudBackupManager.lastErrorMessage {
+                    Text(err)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Divider()
+                    .overlay(themeManager.borderColor)
+
+                // Automatic iCloud Backup Toggle
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.triangle.2.circlepath.icloud.fill")
+                        .font(.body)
+                        .foregroundStyle(.cyan)
+                        .frame(width: 24)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Automatic iCloud Backup")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.primaryTextColor)
+                        Text("Auto-save compressed snapshot when fasts, weights, or settings change")
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+
+                    Spacer()
+
+                    Toggle("", isOn: bindableICloud.isAutoBackupEnabled)
+                        .labelsHidden()
+                        .tint(themeManager.accentColor)
+                }
+
+                Divider()
+                    .overlay(themeManager.borderColor)
+
+                // Manual Action Buttons: "Back Up Now" & "Restore from iCloud"
+                HStack(spacing: 10) {
+                    Button {
+                        let ok = iCloudBackupManager.performBackupNow(
+                            context: modelContext,
+                            timerManager: timerManager,
+                            themeManager: themeManager,
+                            isAutomatic: false
+                        )
+                        if ok {
+                            triggerToast("Backed up to iCloud (\(iCloudBackupManager.formattedQuotaUsage))")
+                        } else {
+                            triggerToast(iCloudBackupManager.lastErrorMessage ?? "iCloud backup failed", isError: true)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if iCloudBackupManager.isBusy {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(.black)
+                            } else {
+                                Image(systemName: "icloud.and.arrow.up.fill")
+                                    .font(.caption.weight(.bold))
+                            }
+                            Text("Back Up Now")
+                                .font(.caption.weight(.bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(themeManager.accentColor)
+                        )
+                        .foregroundStyle(Color.black)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(iCloudBackupManager.isBusy)
+
+                    Button {
+                        let outcome = iCloudBackupManager.restoreFromICloud(
+                            context: modelContext,
+                            timerManager: timerManager,
+                            themeManager: themeManager,
+                            overwriteSettings: true
+                        )
+                        if outcome.success {
+                            triggerToast(outcome.message)
+                        } else {
+                            triggerToast(outcome.message, isError: true)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "icloud.and.arrow.down.fill")
+                                .font(.caption.weight(.bold))
+                            Text("Restore from iCloud")
+                                .font(.caption.weight(.bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(themeManager.secondarySurfaceColor)
+                        )
+                        .foregroundStyle(themeManager.primaryTextColor)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(iCloudBackupManager.isBusy)
+                }
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(themeManager.cardBackgroundColor)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                    )
+            )
+        }
+    }
+
     // MARK: - 4. Data Storage & Privacy (Standalone Local-First SwiftData)
 
     private var dataStorageAndPrivacySection: some View {
@@ -1074,6 +1345,11 @@ struct SettingsView: View {
                     headline: "\(summary.headline) (\(payload.fileName))",
                     detail: summary.detailedMessage
                 )
+                iCloudBackupManager.scheduleAutoBackup(
+                    context: modelContext,
+                    timerManager: timerManager,
+                    themeManager: themeManager
+                )
                 triggerToast(summary.headline, isError: false)
                 presentDelayedAlert(
                     title: kind == .fasts ? "Fasts Import Complete" : "Weights Import Complete",
@@ -1168,6 +1444,7 @@ struct InMemoryDocumentPicker: UIViewControllerRepresentable {
         .environment(TimerManager())
         .environment(ThemeManager())
         .environment(HealthKitManager())
+        .environment(ICloudBackupManager())
         .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)
 }
 #endif

@@ -67,7 +67,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES
 
-      - name: Package FastDi.app and FastDiWidget.appex into FastDi.ipa with Embedded HealthKit Entitlements
+      - name: Package FastDi.app and FastDiWidget.appex into FastDi.ipa with Embedded HealthKit & iCloud KVS Entitlements
         run: |
           APP_PATH="build/Release-iphoneos/FastDi.app"
           if [ ! -d "$APP_PATH" ]; then
@@ -97,7 +97,7 @@ jobs:
             codesign --force --sign - --entitlements FastDiWidget/FastDiWidget.entitlements Payload/FastDi.app/PlugIns/FastDiWidget.appex
           fi
 
-          # Embed FastDi.entitlements (HealthKit + App Groups) directly into Mach-O binary for third-party signers (FlareStore)
+          # Embed FastDi.entitlements (HealthKit + iCloud KVS + App Groups) directly into Mach-O binary for third-party signers (FlareStore)
           codesign --force --sign - --entitlements FastDi.entitlements Payload/FastDi.app
           echo "Verifying embedded Mach-O entitlements in Payload/FastDi.app:"
           codesign -d --entitlements :- Payload/FastDi.app

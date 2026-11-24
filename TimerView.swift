@@ -1008,6 +1008,7 @@ struct TimerView: View {
         .environment(TimerManager())
         .environment(ThemeManager())
         .environment(HealthKitManager())
+        .environment(ICloudBackupManager())
         .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)
 }
 #endif

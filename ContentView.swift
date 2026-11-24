@@ -9,13 +9,20 @@ enum AppTab: Hashable {
 }
 
 struct ContentView: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(TimerManager.self) private var timerManager
     @Environment(ThemeManager.self) private var themeManager
     @Environment(HealthKitManager.self) private var healthKitManager
+    @Environment(ICloudBackupManager.self) private var iCloudBackupManager
+
+    @Query private var fastRecords: [FastRecord]
+    @Query private var weightRecords: [WeightRecord]
 
     @State private var selectedTab: AppTab = .timer
 
     var body: some View {
+        @Bindable var bindableICloud = iCloudBackupManager
+
         TabView(selection: $selectedTab) {
             TimerView()
                 .tabItem {
@@ -49,6 +56,64 @@ struct ContentView: View {
         .toolbarBackground(themeManager.cardBackgroundColor, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
         .toolbarColorScheme(.dark, for: .tabBar)
+        .onChange(of: fastRecords.count) { _, _ in
+            iCloudBackupManager.scheduleAutoBackup(
+                context: modelContext,
+                timerManager: timerManager,
+                themeManager: themeManager
+            )
+        }
+        .onChange(of: weightRecords.count) { _, _ in
+            iCloudBackupManager.scheduleAutoBackup(
+                context: modelContext,
+                timerManager: timerManager,
+                themeManager: themeManager
+            )
+        }
+        .onChange(of: timerManager.activeFastStartDate) { _, _ in
+            iCloudBackupManager.scheduleAutoBackup(
+                context: modelContext,
+                timerManager: timerManager,
+                themeManager: themeManager
+            )
+        }
+        .onChange(of: themeManager.goalWeightKg) { _, _ in
+            iCloudBackupManager.scheduleAutoBackup(
+                context: modelContext,
+                timerManager: timerManager,
+                themeManager: themeManager
+            )
+        }
+        .onChange(of: themeManager.currentTheme) { _, _ in
+            iCloudBackupManager.scheduleAutoBackup(
+                context: modelContext,
+                timerManager: timerManager,
+                themeManager: themeManager
+            )
+        }
+        .onChange(of: themeManager.weightUnit) { _, _ in
+            iCloudBackupManager.scheduleAutoBackup(
+                context: modelContext,
+                timerManager: timerManager,
+                themeManager: themeManager
+            )
+        }
+        .alert(
+            "Newer iCloud Backup Available",
+            isPresented: $bindableICloud.showingNewerBackupPrompt
+        ) {
+            Button("Restore & Merge") {
+                _ = iCloudBackupManager.restoreFromICloud(
+                    context: modelContext,
+                    timerManager: timerManager,
+                    themeManager: themeManager,
+                    overwriteSettings: true
+                )
+            }
+            Button("Keep Local Only", role: .cancel) {}
+        } message: {
+            Text(iCloudBackupManager.pendingCloudBackupSummary)
+        }
     }
 }
 
@@ -58,6 +123,7 @@ struct ContentView: View {
         .environment(TimerManager())
         .environment(ThemeManager())
         .environment(HealthKitManager())
+        .environment(ICloudBackupManager())
         .modelContainer(for: [FastRecord.self, WeightRecord.self], inMemory: true)
 }
 #endif
