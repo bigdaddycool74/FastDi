@@ -54,6 +54,9 @@ struct TimerView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .onAppear {
+                timerManager.syncWidgetSharedState(reloadTimeline: true)
+            }
             .sheet(isPresented: $showingFastingZonesSheet) {
                 fastingZonesModalSheet
             }

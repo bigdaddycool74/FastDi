@@ -13,8 +13,8 @@ settings:
     SWIFT_VERSION: "5.9"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "0.0.6"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "0.0.7"
+    CURRENT_PROJECT_VERSION: "7"
     CODE_SIGN_IDENTITY: ""
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
@@ -108,6 +108,7 @@ targets:
     entitlements:
       path: FastDiWidgetExtension.entitlements
       properties:
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
         com.apple.security.application-groups:
           - group.07ebc045030d1934.1
     settings:

@@ -481,13 +481,16 @@ final class TimerManager {
         syncWidgetSharedState()
     }
 
-    // MARK: - App Group SharedFastState Sync (group.07ebc045030d1934.1)
+    // MARK: - App Group SharedFastState Sync (group.07ebc045030d1934.1 + NSUbiquitousKeyValueStore)
 
-    /// Writes `SharedFastState` into `UserDefaults(suiteName: "group.07ebc045030d1934.1")`
-    /// (plus shared container JSON file & Keychain fallback) and calls `WidgetCenter.shared.reloadAllTimelines()`.
+    /// Writes `SharedFastState` into `FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.07ebc045030d1934.1")`,
+    /// `UserDefaults(suiteName: "group.07ebc045030d1934.1")`, `NSUbiquitousKeyValueStore.default`, and shared Keychain,
+    /// then calls `WidgetCenter.shared.reloadAllTimelines()`.
     func syncWidgetSharedState(reloadTimeline: Bool = true) {
         let stageInfo = Self.widgetStageMetadata(forElapsedHours: elapsedHours, isFasting: isFasting)
-        let resolvedGoalHours = targetFastHours ?? 16.0
+        // Preserve 0.0 when in Flexi mode so the widget dynamically scales to the next milestone (16h -> 24h -> 48h -> 72h)
+        // or uses the user's explicit targetFastHours preset when configured.
+        let resolvedGoalHours = targetFastHours ?? 0.0
         let resolvedProtocolName: String = {
             if isFlexiMode { return "Flexi" }
             if selectedPresetId == "24:0" { return "OMAD" }

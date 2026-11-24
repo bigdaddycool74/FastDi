@@ -22,9 +22,20 @@ struct FastDiWidgetEntry: TimelineEntry {
         elapsedSeconds / 3600.0
     }
 
-    /// Target hours used for progress gauge (`goalHours` when set, or `16.0` default in Flexi mode).
+    /// Target hours used for progress gauge:
+    /// - If a fixed goal (`goalHours > 0`) is configured, uses `goalHours`.
+    /// - In open-ended Flexi mode (`goalHours <= 0`), dynamically targets the next biological milestone (`16h`, `24h`, `48h`, `72h`, `96h`).
     var effectiveGoalHours: Double {
-        goalHours > 0 ? goalHours : 16.0
+        if goalHours > 0 {
+            return goalHours
+        }
+        let elapsed = elapsedHours
+        for threshold in [16.0, 24.0, 48.0, 72.0, 96.0] {
+            if elapsed < threshold {
+                return threshold
+            }
+        }
+        return max(72.0, (elapsed / 24.0).rounded(.up) * 24.0)
     }
 
     /// Clamped progress (`0.0 ... 1.0`) toward the fasting goal.
@@ -33,9 +44,33 @@ struct FastDiWidgetEntry: TimelineEntry {
         return min(1.0, max(0.0, elapsedHours / effectiveGoalHours))
     }
 
-    /// Short centered goal label (e.g., `"16h"`, `"18h"`, `"24h"`).
+    /// Short centered label for the Circular Lock Screen Widget:
+    /// - When fasting: displays live elapsed hours (e.g., `"46h"` or `"45m"` if under 1 hour), or `"16h"` goal if elapsed is 0.
+    /// - When not fasting: displays the configured goal (e.g., `"16h"`).
+    var circularCenterLabel: String {
+        if isFasting {
+            let totalMins = Int(elapsedSeconds / 60.0)
+            let hrs = totalMins / 60
+            if hrs >= 1 {
+                return "\(hrs)h"
+            } else {
+                return "\(max(1, totalMins))m"
+            }
+        }
+        return goalLabel
+    }
+
+    /// Short target goal label (e.g., `"16h"`, `"24h"`, `"72h"`).
     var goalLabel: String {
         "\(Int(effectiveGoalHours.rounded()))h"
+    }
+
+    /// Top status line for the Rectangular Lock Screen Widget (e.g., `"Fasting. Goal: 16h"` or `"Fasting (Flexi • 46h)"`).
+    var rectangularHeaderText: String {
+        if goalHours > 0 {
+            return "Fasting. Goal: \(Int(goalHours.rounded()))h"
+        }
+        return "Fasting. Goal: \(goalLabel)"
     }
 
     /// Badge text for Home Screen widget (`"16h"` or `"Flexi"`).
@@ -227,7 +262,7 @@ struct FastDiWidgetEntryView: View {
                 Gauge(value: entry.progress, in: 0.0...1.0) {
                     Image(systemName: "flame.fill")
                 } currentValueLabel: {
-                    Text(entry.goalLabel)
+                    Text(entry.circularCenterLabel)
                         .font(.system(size: 14, weight: .bold, design: .rounded))
                         .minimumScaleFactor(0.7)
                 }
@@ -257,7 +292,7 @@ struct FastDiWidgetEntryView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "flame.fill")
                         .font(.system(size: 11, weight: .bold))
-                    Text("Fasting. Goal: \(entry.goalLabel)")
+                    Text(entry.rectangularHeaderText)
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                 }
@@ -276,7 +311,7 @@ struct FastDiWidgetEntryView: View {
 
                     Spacer(minLength: 2)
 
-                    Text("\(Int((entry.progress * 100.0).rounded()))%")
+                    Text("\(Int((entry.elapsedHours / entry.effectiveGoalHours * 100.0).rounded()))%")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
