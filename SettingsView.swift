@@ -4,6 +4,39 @@ import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 
+enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
+    case appearance
+    case unitsAndFasting
+    case notifications
+    case appleHealth
+    case iCloudBackup
+    case dataAndPrivacy
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .appearance: return "Appearance & Theme"
+        case .unitsAndFasting: return "Units & Fasting Defaults"
+        case .notifications: return "Milestone Notifications"
+        case .appleHealth: return "Apple Health & Watch"
+        case .iCloudBackup: return "iCloud Backup & Restore"
+        case .dataAndPrivacy: return "Data Storage & Privacy"
+        }
+    }
+
+    var systemIcon: String {
+        switch self {
+        case .appearance: return "paintbrush.pointed.fill"
+        case .unitsAndFasting: return "slider.horizontal.3"
+        case .notifications: return "bell.badge.fill"
+        case .appleHealth: return "heart.fill"
+        case .iCloudBackup: return "icloud.and.arrow.up.fill"
+        case .dataAndPrivacy: return "externaldrive.fill.badge.checkmark"
+        }
+    }
+}
+
 struct SettingsView: View {
     enum CSVImportKind: String, Identifiable {
         case fasts
@@ -28,7 +61,6 @@ struct SettingsView: View {
     var fastRecords: [FastRecord] = []
     var weightRecords: [WeightRecord] = []
 
-    @State private var showingThemeModal = false
     @State private var showingResetConfirmation = false
     @State private var activeCSVImportKind: CSVImportKind?
     @State private var exportedCSVFile: ExportedCSVFile?
@@ -54,39 +86,175 @@ struct SettingsView: View {
                     .ignoresSafeArea()
 
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(spacing: 22) {
-                        appearanceCompactSection
-                        unitsAndFastingDefaultsSection(bindableTheme: $bindableTheme)
-                        milestoneNotificationsSection(bindableTheme: $bindableTheme)
-                        appleHealthSection(bindableTheme: $bindableTheme)
-                        iCloudBackupAndRestoreSection(bindableICloud: $bindableICloud)
-                        dataStorageAndPrivacySection
+                    VStack(alignment: .leading, spacing: 14) {
+                        // Large Title Header (matching Prayer & Qibla Settings hub)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Settings")
+                                .font(.system(size: 32, weight: .bold))
+                                .foregroundStyle(themeManager.primaryTextColor)
+
+                            Text("Tap a category to configure")
+                                .font(.subheadline)
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 8)
+
+                        // Grouped Category Cards
+                        ForEach(SettingsCategory.allCases) { category in
+                            NavigationLink(value: category) {
+                                settingsCategoryRow(for: category)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        // Minimal Centered Version Footer
                         aboutFooterSection
+                            .padding(.top, 18)
                     }
                     .padding(.horizontal, 20)
-                    .padding(.top, 12)
                     .padding(.bottom, 36)
                 }
-
-                // Centered 3x3 Theme Swatch Modal Dialog Overlay (Matching Screenshot)
-                if showingThemeModal {
-                    themeSwatchDialogOverlay
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                        .zIndex(20)
-                }
-
-                if let toastMessage {
-                    toastBanner(message: toastMessage)
-                        .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .zIndex(30)
-                }
             }
-            .animation(.snappy(duration: 0.22), value: showingThemeModal)
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(themeManager.backgroundColor, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: SettingsCategory.self) { category in
+                destinationView(
+                    for: category,
+                    bindableTheme: $bindableTheme,
+                    bindableICloud: $bindableICloud
+                )
+            }
+        }
+    }
+
+    // MARK: - Root Category Hub Row & Dynamic Subtitles
+
+    private func settingsCategoryRow(for category: SettingsCategory) -> some View {
+        HStack(spacing: 16) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(themeManager.accentColor.opacity(0.16))
+                    .frame(width: 44, height: 44)
+
+                Image(systemName: category.systemIcon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(category.title)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(themeManager.primaryTextColor)
+                    .multilineTextAlignment(.leading)
+
+                Text(categorySubtitle(for: category))
+                    .font(.subheadline)
+                    .foregroundStyle(themeManager.secondaryTextColor)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Image(systemName: "chevron.right")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(themeManager.secondaryTextColor.opacity(0.65))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 16)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(themeManager.cardBackgroundColor)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                )
+        )
+    }
+
+    private func categorySubtitle(for category: SettingsCategory) -> String {
+        switch category {
+        case .appearance:
+            return themeManager.currentTheme.displaySubtitle
+
+        case .unitsAndFasting:
+            let unitText = themeManager.weightUnit.rawValue.uppercased()
+            let protocolText: String
+            if timerManager.isFlexiMode {
+                protocolText = "Flexi (Open-ended)"
+            } else if let match = Self.standardFastingOptions.first(where: { $0.id == timerManager.selectedPresetId }) {
+                protocolText = match.title
+            } else {
+                protocolText = timerManager.badgeLabel
+            }
+            return "\(unitText) • \(protocolText)"
+
+        case .notifications:
+            guard themeManager.zoneMilestoneAlertsEnabled else {
+                return "Off"
+            }
+            switch (themeManager.fatBurningAlert12hEnabled, themeManager.ketosisAlert18hEnabled) {
+            case (true, true): return "On • 12h & 18h alerts"
+            case (true, false): return "On • 12h Fat Burning alert"
+            case (false, true): return "On • 18h Ketosis alert"
+            case (false, false): return "On • No sub-alerts active"
+            }
+
+        case .appleHealth:
+            if healthKitManager.isAuthorizedOrConnected {
+                let kcal = Int(healthKitManager.todayActiveEnergyKcal.rounded())
+                return "Connected • \(kcal) kcal today"
+            }
+            return "Not Connected • Tap to authorize"
+
+        case .iCloudBackup:
+            if iCloudBackupManager.hasCloudBackup || iCloudBackupManager.lastBackupDate != nil {
+                return "Synced • \(iCloudBackupManager.formattedQuotaUsage)"
+            }
+            return "Ready • Auto-backup \(iCloudBackupManager.isAutoBackupEnabled ? "On" : "Off")"
+
+        case .dataAndPrivacy:
+            return "\(fastRecords.count) fasts • \(weightRecords.count) weights • CSV & Reset"
+        }
+    }
+
+    // MARK: - Category Destination Routing & Shared Detail Shell
+
+    @ViewBuilder
+    private func destinationView(
+        for category: SettingsCategory,
+        bindableTheme: Bindable<ThemeManager>,
+        bindableICloud: Bindable<ICloudBackupManager>
+    ) -> some View {
+        switch category {
+        case .appearance:
+            categoryDetailContainer(title: category.title) {
+                appearanceThemeDetailSection
+            }
+
+        case .unitsAndFasting:
+            categoryDetailContainer(title: category.title) {
+                unitsAndFastingDefaultsSection(bindableTheme: bindableTheme)
+            }
+
+        case .notifications:
+            categoryDetailContainer(title: category.title) {
+                milestoneNotificationsSection(bindableTheme: bindableTheme)
+            }
+
+        case .appleHealth:
+            categoryDetailContainer(title: category.title) {
+                appleHealthSection(bindableTheme: bindableTheme)
+            }
+
+        case .iCloudBackup:
+            categoryDetailContainer(title: category.title) {
+                iCloudBackupAndRestoreSection(bindableICloud: bindableICloud)
+            }
+
+        case .dataAndPrivacy:
+            categoryDetailContainer(title: category.title) {
+                dataStorageAndPrivacySection
+            }
             .confirmationDialog(
                 "Reset All Local Data?",
                 isPresented: $showingResetConfirmation,
@@ -127,79 +295,84 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - 1. Compact Appearance & Theme Row
+    private func categoryDetailContainer<Content: View>(
+        title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        ZStack(alignment: .top) {
+            themeManager.backgroundColor
+                .ignoresSafeArea()
 
-    private var appearanceCompactSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(title: "APPEARANCE & THEMES", icon: "paintbrush.pointed.fill")
-
-            Button {
-                showingThemeModal = true
-            } label: {
-                HStack(spacing: 14) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Theme")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(themeManager.primaryTextColor)
-
-                        Text(themeManager.currentTheme.displaySubtitle)
-                            .font(.caption)
-                            .foregroundStyle(themeManager.secondaryTextColor)
-                    }
-
-                    Spacer()
-
-                    HStack(spacing: 10) {
-                        // Mini Donut Swatch Circle showing active accent color
-                        ZStack {
-                            Circle()
-                                .fill(themeManager.accentColor)
-                                .frame(width: 26, height: 26)
-
-                            Circle()
-                                .fill(themeManager.cardBackgroundColor)
-                                .frame(width: 12, height: 12)
-
-                            Circle()
-                                .fill(themeManager.accentColor)
-                                .frame(width: 8, height: 8)
-                        }
-
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(themeManager.secondaryTextColor)
-                    }
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    content()
                 }
-                .padding(16)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(themeManager.cardBackgroundColor)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(themeManager.borderColor, lineWidth: 1)
-                        )
-                )
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 36)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Theme: \(themeManager.currentTheme.rawValue)")
+
+            if let toastMessage {
+                toastBanner(message: toastMessage)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(30)
+            }
         }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(themeManager.backgroundColor, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
     }
 
-    // MARK: - 3x3 Donut Swatch Grid Modal Overlay
+    // MARK: - 1. Appearance & Theme Detail Section (Inline 3x3 Donut Swatch Grid)
 
-    private var themeSwatchDialogOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.68)
-                .ignoresSafeArea()
-                .onTapGesture {
-                    showingThemeModal = false
+    private var appearanceThemeDetailSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // Active Theme Summary Card
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(themeManager.accentColor)
+                        .frame(width: 34, height: 34)
+
+                    Circle()
+                        .fill(themeManager.cardBackgroundColor)
+                        .frame(width: 16, height: 16)
+
+                    Circle()
+                        .fill(themeManager.accentColor)
+                        .frame(width: 10, height: 10)
                 }
 
-            VStack(alignment: .leading, spacing: 26) {
-                Text("Theme")
-                    .font(.system(size: 24, weight: .regular))
-                    .foregroundStyle(Color.white)
-                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(themeManager.currentTheme.rawValue)
+                        .font(.headline)
+                        .foregroundStyle(themeManager.primaryTextColor)
+
+                    Text(themeManager.currentTheme.displaySubtitle)
+                        .font(.caption)
+                        .foregroundStyle(themeManager.secondaryTextColor)
+                }
+
+                Spacer()
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(themeManager.cardBackgroundColor)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                    )
+            )
+
+            // 3x3 AMOLED Accent Swatch Picker Card
+            VStack(alignment: .leading, spacing: 20) {
+                Text("ACCENT PALETTE")
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(0.7)
+                    .foregroundStyle(themeManager.secondaryTextColor)
 
                 LazyVGrid(columns: swatchColumns, spacing: 22) {
                     ForEach(AppThemePalette.allCases) { palette in
@@ -211,61 +384,49 @@ struct SettingsView: View {
                             }
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         } label: {
-                            ZStack {
-                                // Thick Outer Donut Ring
-                                Circle()
-                                    .fill(palette.accentColor)
-                                    .frame(width: 72, height: 72)
-
-                                // Dark Inner Center Cutout
-                                Circle()
-                                    .fill(Color(red: 0.075, green: 0.086, blue: 0.098))
-                                    .frame(width: 36, height: 36)
-
-                                // Concentric Inner Circle when Selected
-                                if isSelected {
+                            VStack(spacing: 8) {
+                                ZStack {
+                                    // Thick Outer Donut Ring
                                     Circle()
                                         .fill(palette.accentColor)
-                                        .frame(width: 31, height: 31)
+                                        .frame(width: 68, height: 68)
+
+                                    // Dark Inner Center Cutout
+                                    Circle()
+                                        .fill(themeManager.cardBackgroundColor)
+                                        .frame(width: 34, height: 34)
+
+                                    // Concentric Inner Circle when Selected
+                                    if isSelected {
+                                        Circle()
+                                            .fill(palette.accentColor)
+                                            .frame(width: 28, height: 28)
+                                    }
                                 }
+                                .frame(width: 72, height: 72)
+
+                                Text(palette.rawValue)
+                                    .font(.caption2.weight(isSelected ? .bold : .medium))
+                                    .foregroundStyle(isSelected ? themeManager.primaryTextColor : themeManager.secondaryTextColor)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
                             }
-                            .frame(width: 76, height: 76)
-                            .contentShape(Circle())
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(palette.rawValue)
                     }
                 }
-                .padding(.horizontal, 4)
-
-                HStack {
-                    Spacer()
-
-                    Button {
-                        showingThemeModal = false
-                    } label: {
-                        Text("Done")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(Color(red: 0.08, green: 0.10, blue: 0.14))
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 11)
-                            .background(
-                                Capsule()
-                                    .fill(themeManager.accentColor)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.top, 4)
             }
-            .padding(26)
-            .frame(maxWidth: 326)
+            .padding(20)
             .background(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(Color(red: 0.137, green: 0.149, blue: 0.165)) // #23262A
-                    .shadow(color: .black.opacity(0.65), radius: 24, y: 10)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(themeManager.cardBackgroundColor)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                    )
             )
-            .padding(.horizontal, 28)
         }
     }
 
@@ -1205,40 +1366,26 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - About Section
+    // MARK: - Minimal Centered Version Footer (Matching Prayer & Qibla Settings Hub)
 
     private var aboutFooterSection: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.seal.fill")
-                    .foregroundStyle(themeManager.accentColor)
-                Text(AppBuildInfo.fullDisplayString)
-                    .font(.caption.weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(themeManager.primaryTextColor)
-            }
-
-            Text("Build \(AppBuildInfo.buildNumber) (\(AppBuildInfo.buildTimestampISO)) • Local-First SwiftData Architecture")
-                .font(.caption2.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(themeManager.accentColor.opacity(0.9))
-                .multilineTextAlignment(.center)
-
-            Text("Zero Tracking • No Cloud Accounts • 100% On-Device Storage")
-                .font(.caption2)
+        VStack(spacing: 4) {
+            Text("FastDi")
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(themeManager.secondaryTextColor)
-                .multilineTextAlignment(.center)
+
+            Text("Version \(AppBuildInfo.version) (Build \(AppBuildInfo.buildNumber))")
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(themeManager.secondaryTextColor.opacity(0.75))
+
+            Text("Built \(AppBuildInfo.buildTimestamp)")
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(themeManager.secondaryTextColor.opacity(0.45))
         }
         .frame(maxWidth: .infinity)
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(themeManager.cardBackgroundColor.opacity(0.65))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
-                )
-        )
+        .padding(.vertical, 10)
     }
 
     // MARK: - Helpers
