@@ -427,7 +427,10 @@ struct WeightView: View {
                 Button {
                     Task {
                         let result = await healthKitManager.syncAllFromAppleHealth(context: modelContext)
-                        if result.importedWeightCount > 0 {
+                        if let err = healthKitManager.lastErrorMessage {
+                            triggerHapticAndToast(err)
+                        } else if result.importedWeightCount > 0 {
+                            iCloudBackupManager.scheduleAutoBackup(context: modelContext)
                             triggerHapticAndToast("Imported \(result.importedWeightCount) weight\(result.importedWeightCount == 1 ? "" : "s") from Apple Health")
                         } else {
                             triggerHapticAndToast("Synced Apple Health & Apple Watch activity")

@@ -175,6 +175,7 @@ final class HealthKitManager {
         }
 
         isSyncing = true
+        lastErrorMessage = nil
         defer { isSyncing = false }
 
         async let importedWeightsTask = importWeightsFromAppleHealth(context: context)
@@ -186,11 +187,12 @@ final class HealthKitManager {
         let workouts = await workoutsTask
 
         let now = Date.now
-        lastErrorMessage = nil
         lastSyncDate = now
         defaults.set(now.timeIntervalSince1970, forKey: StorageKeys.lastSyncTimestamp)
 
-        if importedWeights > 0 {
+        if let errorMsg = lastErrorMessage {
+            statusMessage = errorMsg
+        } else if importedWeights > 0 {
             statusMessage = "Synced Apple Health • Imported \(importedWeights) new weight\(importedWeights == 1 ? "" : "s")."
         } else {
             statusMessage = "Synced with Apple Health • Weight & Apple Watch activity up to date."
@@ -203,56 +205,64 @@ final class HealthKitManager {
         )
     }
 
-    /// Reads historical and new Body Mass samples from Apple Health and inserts them into SwiftData,
-    /// deduplicating by `HKSource.default()` (so FastDi never re-imports its own entries) and by timestamp.
+    /// Reads all Body Mass samples from Apple Health (from every source app, including third-party scales,
+    /// Apple Health manual entries, and previous FastDi writes) and inserts any missing entries into SwiftData
+    /// using timestamp + weight deduplication so no duplicates are ever created.
     @MainActor
     func importWeightsFromAppleHealth(context: ModelContext) async -> Int {
         guard let healthStore, let bodyMassType else { return 0 }
 
-        let defaultSource = HKSource.default()
-        let appBundleId = Bundle.main.bundleIdentifier ?? "com.bigdaddycool74.FastDi"
         let kiloUnit = HKUnit.gramUnit(with: .kilo)
 
-        // Filter and extract values off the main actor inside the HealthKit query callback
-        let candidateEntries: [(date: Date, weightKg: Double)] = await withCheckedContinuation { continuation in
+        // Fetch and extract values off the main actor inside the HealthKit query callback
+        let queryOutcome: (entries: [(date: Date, weightKg: Double)], error: String?) = await withCheckedContinuation { continuation in
             let sortDescriptor = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
             let query = HKSampleQuery(
                 sampleType: bodyMassType,
                 predicate: nil,
                 limit: HKObjectQueryNoLimit,
                 sortDescriptors: [sortDescriptor]
-            ) { _, results, _ in
+            ) { _, results, error in
+                if let error, results == nil {
+                    continuation.resume(returning: ([], "Apple Health read failed: \(error.localizedDescription)"))
+                    return
+                }
                 let quantitySamples = (results as? [HKQuantitySample]) ?? []
                 var entries: [(date: Date, weightKg: Double)] = []
                 entries.reserveCapacity(quantitySamples.count)
                 for sample in quantitySamples {
-                    // 1. Skip samples written by FastDi itself (via HKSource.default(), bundle identifier, or metadata tag)
-                    let sampleSource = sample.sourceRevision.source
-                    if sampleSource == defaultSource || sampleSource.bundleIdentifier == appBundleId {
-                        continue
-                    }
-                    if let origin = sample.metadata?["FastDiOrigin"] as? String, origin == "FastDi" {
-                        continue
-                    }
                     let weightKg = sample.quantity.doubleValue(for: kiloUnit)
                     guard weightKg > 0 else { continue }
                     entries.append((date: sample.startDate, weightKg: weightKg))
                 }
-                continuation.resume(returning: entries)
+                continuation.resume(returning: (entries, nil))
             }
             healthStore.execute(query)
         }
 
+        if let queryError = queryOutcome.error {
+            lastErrorMessage = queryError
+            return 0
+        }
+
+        let candidateEntries = queryOutcome.entries
         guard !candidateEntries.isEmpty else { return 0 }
 
-        // 2. O(1) bucketed deduplication against existing SwiftData WeightRecord timestamps (±90s tolerance)
-        let existingRecords = (try? context.fetch(FetchDescriptor<WeightRecord>())) ?? []
-        var timeBuckets: [Int: [TimeInterval]] = [:]
+        // O(1) bucketed deduplication against existing SwiftData WeightRecord entries
+        let existingRecords: [WeightRecord]
+        do {
+            existingRecords = try context.fetch(FetchDescriptor<WeightRecord>())
+        } catch {
+            lastErrorMessage = "Could not read local weight store: \(error.localizedDescription)"
+            return 0
+        }
+
+        var timeBuckets: [Int: [(ts: TimeInterval, weightKg: Double)]] = [:]
         timeBuckets.reserveCapacity(existingRecords.count)
         for record in existingRecords {
             let ts = record.date.timeIntervalSince1970
             let bucket = Int((ts / 90.0).rounded(.down))
-            timeBuckets[bucket, default: []].append(ts)
+            timeBuckets[bucket, default: []].append((ts, record.weightKg))
         }
 
         var importedCount = 0
@@ -264,21 +274,29 @@ final class HealthKitManager {
             var isDuplicate = false
             for b in (bucket - 1)...(bucket + 1) {
                 if let existingInBucket = timeBuckets[b],
-                   existingInBucket.contains(where: { abs($0 - sampleTime) <= 90.0 }) {
+                   existingInBucket.contains(where: {
+                       abs($0.ts - sampleTime) <= 5.0 ||
+                       (abs($0.ts - sampleTime) <= 90.0 && abs($0.weightKg - entry.weightKg) <= 0.05)
+                   }) {
                     isDuplicate = true
                     break
                 }
             }
             if isDuplicate { continue }
 
-            timeBuckets[bucket, default: []].append(sampleTime)
+            timeBuckets[bucket, default: []].append((sampleTime, entry.weightKg))
             let record = WeightRecord(date: entry.date, weightKg: entry.weightKg)
             context.insert(record)
             importedCount += 1
         }
 
         if importedCount > 0 {
-            try? context.save()
+            do {
+                try context.save()
+            } catch {
+                lastErrorMessage = "Failed to save Apple Health weights: \(error.localizedDescription)"
+                return 0
+            }
         }
 
         return importedCount

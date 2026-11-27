@@ -788,7 +788,7 @@ struct SettingsView: View {
                         Image(systemName: "clock.arrow.circlepath")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(themeManager.accentColor)
-                        Text("Cloud Fasts: \(max(iCloudBackupManager.cloudFastsCount, fastRecords.count))")
+                        Text("Cloud Fasts: \(iCloudBackupManager.cloudFastsCount)")
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(themeManager.primaryTextColor)
                     }
@@ -803,7 +803,7 @@ struct SettingsView: View {
                         Image(systemName: "scalemass.fill")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.cyan)
-                        Text("Cloud Weights: \(max(iCloudBackupManager.cloudWeightsCount, weightRecords.count))")
+                        Text("Cloud Weights: \(iCloudBackupManager.cloudWeightsCount)")
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(themeManager.primaryTextColor)
                     }

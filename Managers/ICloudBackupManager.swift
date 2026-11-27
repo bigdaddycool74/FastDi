@@ -239,17 +239,20 @@ final class ICloudBackupManager {
 
         let localFastsCount = (try? context.fetchCount(FetchDescriptor<FastRecord>())) ?? 0
         let localWeightsCount = (try? context.fetchCount(FetchDescriptor<WeightRecord>())) ?? 0
-        let isLocalStorageEmpty = (localFastsCount == 0 && localWeightsCount == 0 && !timerManager.isFasting)
+        let isFreshLocalInstall = (localFastsCount == 0 && localWeightsCount == 0 && !timerManager.isFasting)
+        let missingLocalFasts = (localFastsCount == 0 && !snapshot.fasts.isEmpty)
+        let missingLocalWeights = (localWeightsCount == 0 && !snapshot.weights.isEmpty)
 
         let cloudHasData = (!snapshot.fasts.isEmpty || !snapshot.weights.isEmpty || snapshot.settings.activeFastStartEpoch != nil)
 
-        if isLocalStorageEmpty && cloudHasData {
-            // Fresh install or post-reinstall with empty local SwiftData -> Automatically restore from iCloud
+        if (isFreshLocalInstall || missingLocalFasts || missingLocalWeights) && cloudHasData {
+            // Fresh install or missing local fasts/weights -> Automatically merge from iCloud
+            // Only overwrite settings/active fast on a completely fresh install
             let outcome = restoreFromICloud(
                 context: context,
                 timerManager: timerManager,
                 themeManager: themeManager,
-                overwriteSettings: true
+                overwriteSettings: isFreshLocalInstall
             )
             if outcome.success {
                 statusMessage = "Automatically restored \(outcome.restoredFastsCount) fasts & \(outcome.restoredWeightsCount) weights from iCloud."
@@ -349,6 +352,16 @@ final class ICloudBackupManager {
 
             let allFasts = try context.fetch(fastDescriptor)
             let allWeights = try context.fetch(weightDescriptor)
+
+            // Guard against automatic backups wiping non-empty iCloud data if local storage is missing records
+            if isAutomatic {
+                let existingCloudFasts = max(cloudFastsCount, Int(kvStore.longLong(forKey: Keys.cloudFastsCountKey)))
+                let existingCloudWeights = max(cloudWeightsCount, Int(kvStore.longLong(forKey: Keys.cloudWeightsCountKey)))
+                if (allFasts.isEmpty && existingCloudFasts > 0) || (allWeights.isEmpty && existingCloudWeights > 0) {
+                    statusMessage = "Auto-backup paused to protect existing iCloud backup (\(existingCloudFasts) fasts, \(existingCloudWeights) weights)."
+                    return false
+                }
+            }
 
             let compactFasts: [CompactFastBackupItem] = allFasts.map { record in
                 CompactFastBackupItem(
