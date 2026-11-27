@@ -1,20 +1,6 @@
 import Foundation
 import Observation
-import Security
 import SwiftData
-#if canImport(WidgetKit)
-import WidgetKit
-#endif
-
-/// Lightweight Codable payload shared with `FastDiWidget` via `UserDefaults(suiteName: "group.com.bigdaddycool74.FastDi")`.
-struct WidgetFastStatePayload: Codable {
-    let isFasting: Bool
-    let startDate: Date?
-    let goalHours: Double
-    let fastType: String
-    let currentStage: String
-    let stageColorHex: String
-}
 
 /// Structured 5-tier metabolic phases displayed on the primary timer screen:
 /// - 0–4h: Anabolic
@@ -51,10 +37,6 @@ enum MetabolicZoneStage: String, CaseIterable, Identifiable {
         }
     }
 
-    var fullDisplayLabel: String {
-        "\(hourRangeLabel): \(rawValue)"
-    }
-
     var minimumHours: Double {
         switch self {
         case .anabolicDigestion: return 0
@@ -72,21 +54,6 @@ enum MetabolicZoneStage: String, CaseIterable, Identifiable {
         case .fatBurning: return "flame.fill"
         case .ketosis: return "sparkles"
         case .deepKetosis: return "brain.head.profile"
-        }
-    }
-
-    var summaryDescription: String {
-        switch self {
-        case .anabolicDigestion:
-            return "Digestion & nutrient absorption underway; insulin remains elevated."
-        case .catabolicGlycogen:
-            return "Insulin drops; liver glycogen depletes as your body shifts toward fat stores."
-        case .fatBurning:
-            return "Glycogen reserves are low; lipolysis and fat oxidation accelerate rapidly."
-        case .ketosis:
-            return "Ketone bodies become a primary fuel source for brain and muscle tissue."
-        case .deepKetosis:
-            return "Peak ketogenesis, heightened mental clarity, and deep metabolic efficiency."
         }
     }
 
@@ -110,80 +77,66 @@ enum MetabolicZoneStage: String, CaseIterable, Identifiable {
 struct RingPhaseMilestone: Identifiable, Equatable {
     let id: String
     let title: String
-    let shortBadge: String
     let hourRangeLabel: String
     let thresholdHours: Double
     /// Normalized position (`0.0 ... 1.0`) along the open-top horseshoe ring arc.
     let ringFraction: Double
     let systemIcon: String
-    let description: String
     let isAutophagyMilestone: Bool
 
     static let allMilestones: [RingPhaseMilestone] = [
         RingPhaseMilestone(
             id: "anabolic",
             title: "Anabolic Phase",
-            shortBadge: "0h",
             hourRangeLabel: "0–4h",
             thresholdHours: 0,
             ringFraction: 0.02,
             systemIcon: "fork.knife",
-            description: "Digestion & nutrient absorption underway; insulin remains elevated.",
             isAutophagyMilestone: false
         ),
         RingPhaseMilestone(
             id: "catabolic",
             title: "Catabolic / Glycogen Shift",
-            shortBadge: "4h",
             hourRangeLabel: "4–16h",
             thresholdHours: 4,
             ringFraction: 0.22,
             systemIcon: "bolt.fill",
-            description: "Blood sugar stabilizes, insulin drops, and liver glycogen reserves begin depleting.",
             isAutophagyMilestone: false
         ),
         RingPhaseMilestone(
             id: "fatBurning",
             title: "Fat Burning",
-            shortBadge: "16h",
             hourRangeLabel: "16–24h",
             thresholdHours: 16,
             ringFraction: 0.46,
             systemIcon: "flame.fill",
-            description: "Liver glycogen is depleted; body shifts primarily to lipolysis and fat oxidation.",
             isAutophagyMilestone: false
         ),
         RingPhaseMilestone(
             id: "autophagy",
             title: "Autophagy Milestone",
-            shortBadge: "16–24h+",
             hourRangeLabel: "~16h–24h+",
             thresholdHours: 18,
             ringFraction: 0.62,
             systemIcon: "arrow.3.trianglepath",
-            description: "Cellular recycling & damaged protein clearance ramp up (~16–24h+). Note: Exact human timing varies by individual, activity level, and metabolic state.",
             isAutophagyMilestone: true
         ),
         RingPhaseMilestone(
             id: "ketosis",
             title: "Ketosis",
-            shortBadge: "24h",
             hourRangeLabel: "24–72h",
             thresholdHours: 24,
             ringFraction: 0.78,
             systemIcon: "sparkles",
-            description: "Sustained ketone body production fuels brain and muscle energy with heightened mental clarity.",
             isAutophagyMilestone: false
         ),
         RingPhaseMilestone(
             id: "deepKetosis",
             title: "Deep Ketosis",
-            shortBadge: "72h+",
             hourRangeLabel: "72h+",
             thresholdHours: 72,
             ringFraction: 0.96,
             systemIcon: "brain.head.profile",
-            description: "Peak ketogenesis, deep cellular renewal, and maximal metabolic efficiency.",
             isAutophagyMilestone: false
         )
     ]
@@ -218,8 +171,6 @@ struct RingPhaseMilestone: Identifiable, Equatable {
 @Observable
 final class TimerManager {
     private enum StorageKeys {
-        static let appGroupSuiteName = "group.07ebc045030d1934.1"
-        static let widgetPayloadJSON = "fasting.widgetPayloadJSON"
         static let activeFastStartDate = "fasting.activeFastStartDate"
         static let targetFastHours = "fasting.targetFastHours"
         static let hasCustomTargetHours = "fasting.hasCustomTargetHours"
@@ -227,9 +178,6 @@ final class TimerManager {
         static let selectedPresetId = "fasting.selectedPresetId"
         static let lastCompletedFastHours = "fasting.lastCompletedFastHours"
     }
-
-    /// Reference 24-hour metabolic milestone cycle used for ring progression in open-ended Flexi mode.
-    static let flexiMetabolicCycleHours: Double = 24.0
 
     private let defaults: UserDefaults
     private var timer: Timer?
@@ -311,8 +259,9 @@ final class TimerManager {
             self.activeFastStartDate = nil
         }
 
-        startHeartbeat()
-        syncWidgetSharedState(reloadTimeline: true)
+        if activeFastStartDate != nil {
+            startHeartbeat()
+        }
     }
 
     deinit {
@@ -381,11 +330,6 @@ final class TimerManager {
     /// Whether the user has entered the Autophagy milestone window (~16h+).
     var hasReachedAutophagyMilestone: Bool {
         isFasting && elapsedHours >= 16.0
-    }
-
-    /// Detailed 5-tier zone for historical analytics compatibility.
-    var currentZone: FastingZone {
-        FastingZone.zone(forElapsedHours: elapsedHours)
     }
 
     /// Formatted `HH:MM:SS` string for elapsed time (counting upward).
@@ -457,6 +401,7 @@ final class TimerManager {
 
         lastCompletedFastHours = elapsedHoursAtEnd
         activeFastStartDate = nil
+        stopHeartbeat()
         now = .now
         syncWidgetSharedState()
         return record
@@ -471,6 +416,7 @@ final class TimerManager {
     /// Discards the currently running fast without saving a record.
     func discardActiveFast() {
         activeFastStartDate = nil
+        stopHeartbeat()
         now = .now
         syncWidgetSharedState()
     }
@@ -538,6 +484,11 @@ final class TimerManager {
         }
         RunLoop.main.add(newTimer, forMode: .common)
         timer = newTimer
+    }
+
+    private func stopHeartbeat() {
+        timer?.invalidate()
+        timer = nil
     }
 
     static func formatInterval(_ interval: TimeInterval) -> String {

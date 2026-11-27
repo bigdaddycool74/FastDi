@@ -32,9 +32,8 @@ struct WeightView: View {
     @Environment(HealthKitManager.self) private var healthKitManager
     @Environment(ICloudBackupManager.self) private var iCloudBackupManager
 
-    /// Chronologically ascending query (`SortDescriptor(\WeightRecord.date)`).
-    @Query(sort: [SortDescriptor(\WeightRecord.date, order: .forward)])
-    private var weightRecords: [WeightRecord]
+    /// Passed newest-first (`SortDescriptor(\WeightRecord.date, order: .reverse)`) from `ContentView`.
+    var weightRecords: [WeightRecord] = []
 
     // Chart period selection
     @State private var selectedPeriod: WeightChartPeriod = .thirtyDays
@@ -59,21 +58,21 @@ struct WeightView: View {
 
     /// Oldest weight entry on the chronological timeline.
     private var earliestRecord: WeightRecord? {
-        weightRecords.first
+        weightRecords.last
     }
 
     /// Most recent weight entry on the chronological timeline.
     private var latestRecord: WeightRecord? {
-        weightRecords.last
+        weightRecords.first
     }
 
-    /// Chronologically ascending records filtered to the active chart window.
+    /// Chronologically ascending records filtered to the active chart window in O(k) time.
     private var filteredChartRecords: [WeightRecord] {
         guard let days = selectedPeriod.lookbackDays else {
-            return weightRecords
+            return Array(weightRecords.reversed())
         }
         let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date.now) ?? .distantPast
-        return weightRecords.filter { $0.date >= cutoff }
+        return Array(weightRecords.prefix(while: { $0.date >= cutoff }).reversed())
     }
 
     var body: some View {
@@ -83,7 +82,7 @@ struct WeightView: View {
                     .ignoresSafeArea()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 20) {
+                    LazyVStack(spacing: 20) {
                         weightEntryHeaderCard
                         weightGoalSectionCard
                         appleWatchActivityCard
@@ -793,12 +792,14 @@ struct WeightView: View {
                         .lineStyle(StrokeStyle(lineWidth: 2.75, lineCap: .round))
                         .foregroundStyle(themeManager.accentColor)
 
-                        PointMark(
-                            x: .value("Date", record.date),
-                            y: .value("Weight", yVal)
-                        )
-                        .foregroundStyle(themeManager.primaryTextColor)
-                        .symbolSize(32)
+                        if records.count <= 45 {
+                            PointMark(
+                                x: .value("Date", record.date),
+                                y: .value("Weight", yVal)
+                            )
+                            .foregroundStyle(themeManager.primaryTextColor)
+                            .symbolSize(32)
+                        }
                     }
                 }
                 .chartYScale(domain: yDomain)
@@ -840,7 +841,7 @@ struct WeightView: View {
     // MARK: - 5. Compact Recent Weights Preview (5 Most Recent) + "Full History" Button
 
     private var loggedEntriesListSection: some View {
-        let recentPreview = Array(weightRecords.reversed().prefix(5))
+        let recentPreview = Array(weightRecords.prefix(5))
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center) {
@@ -964,7 +965,7 @@ struct WeightView: View {
 
     private var logWeightWheelSheet: some View {
         let unit = themeManager.weightUnit
-        let wholeRange = unit == .kg ? Array(30...250) : Array(66...550)
+        let wholeRange = unit == .kg ? 30..<251 : 66..<551
 
         return VStack(spacing: 0) {
             // Custom Header: Cancel (✕), "Log Weight", Save (✓)
@@ -1094,7 +1095,7 @@ struct WeightView: View {
 
     private var editGoalWheelSheet: some View {
         let unit = themeManager.weightUnit
-        let wholeRange = unit == .kg ? Array(35...220) : Array(77...485)
+        let wholeRange = unit == .kg ? 35..<221 : 77..<486
 
         return VStack(spacing: 0) {
             HStack {
@@ -1304,33 +1305,42 @@ struct WeightView: View {
         }
     }
 
-    /// Finds the weight logged closest to `daysAgo` (within a ±4.5 day tolerance window).
+    /// Finds the weight logged closest to `daysAgo` (within a ±4.5 day tolerance window) with early exit on descending array.
     private func historicalWeight(daysAgo: Int, in unit: WeightUnit) -> Double? {
         guard !weightRecords.isEmpty else { return nil }
         let targetDate = Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date.now) ?? .now
         let toleranceSeconds: TimeInterval = 4.5 * 86_400
+        let targetTime = targetDate.timeIntervalSince1970
+        let minAllowedTime = targetTime - toleranceSeconds
 
-        let closest = weightRecords.min { a, b in
-            abs(a.date.timeIntervalSince(targetDate)) < abs(b.date.timeIntervalSince(targetDate))
+        var bestRecord: WeightRecord?
+        var bestDistance = TimeInterval.greatestFiniteMagnitude
+
+        for record in weightRecords {
+            let ts = record.date.timeIntervalSince1970
+            if ts < minAllowedTime {
+                break
+            }
+            let dist = abs(ts - targetTime)
+            if dist <= toleranceSeconds && dist < bestDistance {
+                bestDistance = dist
+                bestRecord = record
+            }
         }
-        guard let closest,
-              abs(closest.date.timeIntervalSince(targetDate)) <= toleranceSeconds else {
-            return nil
-        }
-        return closest.weight(in: unit)
+        return bestRecord?.weight(in: unit)
     }
 
-    /// Computes average weekly weight change over the last 30 days (`(latest - oldestIn30d) / weeks`).
+    /// Computes average weekly weight change over the last 30 days (`(newest - oldestIn30d) / weeks`) in O(k) time.
     private func calculate30DayWeeklyRate(in unit: WeightUnit) -> Double? {
         let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date.now) ?? .distantPast
-        let last30 = weightRecords.filter { $0.date >= cutoff }
-        guard last30.count >= 2,
-              let first = last30.first,
-              let last = last30.last else {
+        let last30Desc = weightRecords.prefix(while: { $0.date >= cutoff })
+        guard last30Desc.count >= 2,
+              let newest = last30Desc.first,
+              let oldest = last30Desc.last else {
             return nil
         }
-        let elapsedDays = max(1.0, last.date.timeIntervalSince(first.date) / 86_400.0)
-        let delta = last.weight(in: unit) - first.weight(in: unit)
+        let elapsedDays = max(1.0, newest.date.timeIntervalSince(oldest.date) / 86_400.0)
+        let delta = newest.weight(in: unit) - oldest.weight(in: unit)
         return (delta / elapsedDays) * 7.0
     }
 

@@ -1,4 +1,3 @@
-import Charts
 import SwiftData
 import SwiftUI
 import UIKit
@@ -9,10 +8,6 @@ enum ConsistencySpan: Int, CaseIterable, Identifiable {
     case fourteenDays = 14
 
     var id: Int { rawValue }
-
-    var label: String {
-        "\(rawValue) Days"
-    }
 }
 
 /// Structured peak metabolic phase color coding for Fasting consistency bars, monthly breakdowns, and cards:
@@ -29,16 +24,6 @@ enum PeakFastZone: String, CaseIterable, Identifiable {
     case deepKetosis = "Deep Ketosis (72h+)"
 
     var id: String { rawValue }
-
-    var shortName: String {
-        switch self {
-        case .anabolic: return "Anabolic"
-        case .catabolic: return "Catabolic"
-        case .fatBurning: return "Fat Burning"
-        case .ketosis: return "Ketosis"
-        case .deepKetosis: return "Deep Ketosis"
-        }
-    }
 
     var badgeText: String {
         switch self {
@@ -91,35 +76,53 @@ enum PeakFastZone: String, CaseIterable, Identifiable {
     }
 }
 
-/// Represents a monthly group of completed fasts (sorted newest month first, e.g., "November 2026").
+/// Represents a monthly group of completed fasts (sorted newest month first, e.g., "November 2026")
+/// with precomputed aggregate stats and phase counts computed in a single O(M) pass.
 struct MonthlyFastSummaryGroup: Identifiable {
     let id: String // "yyyy-MM"
     let title: String // "MMMM yyyy"
     let records: [FastRecord]
+    let totalHours: Double
+    let longestHours: Double
+    let shortestHours: Double
+    let reached16hCount: Int
+    let zoneCounts: [PeakFastZone: Int]
+
+    init(id: String, title: String, records: [FastRecord]) {
+        self.id = id
+        self.title = title
+        self.records = records
+
+        var sum = 0.0
+        var maxH = 0.0
+        var minH = records.isEmpty ? 0.0 : Double.greatestFiniteMagnitude
+        var count16 = 0
+        var counts: [PeakFastZone: Int] = [:]
+
+        for record in records {
+            let h = record.durationHours
+            sum += h
+            if h > maxH { maxH = h }
+            if h < minH { minH = h }
+            if h >= 16.0 { count16 += 1 }
+            let zone = PeakFastZone.from(hours: h)
+            counts[zone, default: 0] += 1
+        }
+
+        self.totalHours = sum
+        self.longestHours = maxH
+        self.shortestHours = records.isEmpty ? 0.0 : minH
+        self.reached16hCount = count16
+        self.zoneCounts = counts
+    }
 
     var fastCount: Int {
         records.count
     }
 
-    var totalHours: Double {
-        records.reduce(0.0) { $0 + $1.durationHours }
-    }
-
     var averageHours: Double {
         guard !records.isEmpty else { return 0.0 }
         return totalHours / Double(records.count)
-    }
-
-    var longestHours: Double {
-        records.map(\.durationHours).max() ?? 0.0
-    }
-
-    var shortestHours: Double {
-        records.map(\.durationHours).min() ?? 0.0
-    }
-
-    var reached16hCount: Int {
-        records.filter { $0.durationHours >= 16.0 }.count
     }
 
     var completionRate16hPercent: Int {
@@ -134,11 +137,9 @@ struct HistoryView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(ICloudBackupManager.self) private var iCloudBackupManager
 
-    @Query(sort: [SortDescriptor(\FastRecord.startDate, order: .reverse)])
-    private var fastRecords: [FastRecord]
-
-    @Query(sort: [SortDescriptor(\WeightRecord.date, order: .reverse)])
-    private var weightRecords: [WeightRecord]
+    /// Passed newest-first from `ContentView` to avoid redundant SQLite queries on tab switches.
+    var fastRecords: [FastRecord] = []
+    var weightRecords: [WeightRecord] = []
 
     @State private var consistencySpan: ConsistencySpan = .fourteenDays
 
@@ -154,6 +155,9 @@ struct HistoryView: View {
     @State private var draftStartDate: Date = Date.now.addingTimeInterval(-18 * 3600)
     @State private var draftEndDate: Date = .now
 
+    // Lazy on-demand CSV Share Sheet state
+    @State private var exportedCSVFile: ExportedCSVFile?
+
     // Toast feedback
     @State private var toastMessage: String?
 
@@ -162,51 +166,49 @@ struct HistoryView: View {
         fastRecords.filter { $0.endDate != nil }
     }
 
-    /// Monthly summary groups sorted newest month first (e.g. November 2026, October 2026, ...).
-    private var monthlyGroups: [MonthlyFastSummaryGroup] {
-        buildMonthlyGroups()
-    }
-
     var body: some View {
-        NavigationStack {
-            ZStack(alignment: .top) {
-                themeManager.backgroundColor
-                    .ignoresSafeArea()
+        let completed = completedFastRecords
+        let groups = buildMonthlyGroups(from: completed)
 
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 20) {
-                        topHeaderBar
-                        statsOverviewRow
-                        fastingConsistencyCard
-                        monthlySummaryCardsSection
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 10)
-                    .padding(.bottom, 36)
-                }
+        ZStack(alignment: .top) {
+            themeManager.backgroundColor
+                .ignoresSafeArea()
 
-                if let toastMessage {
-                    toastBanner(message: toastMessage)
-                        .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .zIndex(10)
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: 20) {
+                    topHeaderBar
+                    statsOverviewRow(completed: completed)
+                    fastingConsistencyCard(completed: completed)
+                    monthlySummaryCardsSection(groups: groups)
                 }
+                .padding(.horizontal, 20)
+                .padding(.top, 10)
+                .padding(.bottom, 36)
             }
-            .toolbar(.hidden, for: .navigationBar)
-            .sheet(
-                isPresented: Binding(
-                    get: { selectedMonthIdForDetail != nil },
-                    set: { if !$0 { selectedMonthIdForDetail = nil } }
-                )
-            ) {
-                if let monthId = selectedMonthIdForDetail,
-                   let activeGroup = monthlyGroups.first(where: { $0.id == monthId }) {
-                    monthlyDetailModalView(for: activeGroup)
-                }
+
+            if let toastMessage {
+                toastBanner(message: toastMessage)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(10)
             }
-            .sheet(isPresented: $showingFastEditorSheet) {
-                fastEditorModalSheet
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { selectedMonthIdForDetail != nil },
+                set: { if !$0 { selectedMonthIdForDetail = nil } }
+            )
+        ) {
+            if let monthId = selectedMonthIdForDetail,
+               let activeGroup = groups.first(where: { $0.id == monthId }) {
+                monthlyDetailModalView(for: activeGroup)
             }
+        }
+        .sheet(isPresented: $showingFastEditorSheet) {
+            fastEditorModalSheet
+        }
+        .sheet(item: $exportedCSVFile) { file in
+            ActivityShareSheet(activityItems: [file.url])
         }
     }
 
@@ -220,10 +222,15 @@ struct HistoryView: View {
 
             Spacer()
 
-            ShareLink(
-                item: generateCSVExport(),
-                preview: SharePreview("Fasting History Export (CSV)")
-            ) {
+            Button {
+                if let url = CSVExporter.writeFastingCSVFile(
+                    fastRecords: fastRecords,
+                    weightRecords: weightRecords,
+                    fileName: "FastDi_Fasting_History.csv"
+                ) {
+                    exportedCSVFile = ExportedCSVFile(url: url)
+                }
+            } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 12, weight: .bold))
@@ -278,11 +285,16 @@ struct HistoryView: View {
 
     // MARK: - High-Level All-Time Metric Summary Cards
 
-    private var statsOverviewRow: some View {
-        let count = completedFastRecords.count
-        let totalHours = completedFastRecords.reduce(0.0) { $0 + $1.durationHours }
+    private func statsOverviewRow(completed: [FastRecord]) -> some View {
+        let count = completed.count
+        var totalHours = 0.0
+        var longestHours = 0.0
+        for record in completed {
+            let h = record.durationHours
+            totalHours += h
+            if h > longestHours { longestHours = h }
+        }
         let avgHours = count > 0 ? (totalHours / Double(count)) : 0.0
-        let longestHours = completedFastRecords.map(\.durationHours).max() ?? 0.0
 
         return HStack(spacing: 10) {
             metricSummaryTile(
@@ -338,8 +350,8 @@ struct HistoryView: View {
 
     // MARK: - 2. Fasting Consistency Bar (7D / 14D Colored by Peak Phase)
 
-    private var fastingConsistencyCard: some View {
-        let days = consistencyDaySlots(count: consistencySpan.rawValue)
+    private func fastingConsistencyCard(completed: [FastRecord]) -> some View {
+        let days = consistencyDaySlots(count: consistencySpan.rawValue, completed: completed)
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -442,8 +454,7 @@ struct HistoryView: View {
 
     // MARK: - 3. Monthly Summary Cards (Recent 12 Months by Default + "Show Older Fasts" Toggle)
 
-    private var monthlySummaryCardsSection: some View {
-        let groups = monthlyGroups
+    private func monthlySummaryCardsSection(groups: [MonthlyFastSummaryGroup]) -> some View {
         let defaultMonthLimit = 12
         let visibleGroups = showAllOlderMonths ? groups : Array(groups.prefix(defaultMonthLimit))
         let hiddenOlderCount = max(0, groups.count - defaultMonthLimit)
@@ -584,9 +595,7 @@ struct HistoryView: View {
                     let total = max(1, group.fastCount)
                     HStack(spacing: 3) {
                         ForEach(PeakFastZone.allCases) { zone in
-                            let zoneCount = group.records.filter {
-                                PeakFastZone.from(hours: $0.durationHours) == zone
-                            }.count
+                            let zoneCount = group.zoneCounts[zone] ?? 0
                             if zoneCount > 0 {
                                 Capsule()
                                     .fill(zone.color)
@@ -639,13 +648,23 @@ struct HistoryView: View {
     // MARK: - 4. Detailed Monthly View ("More" Sheet with Full Stats & Month's Fasts)
 
     private func monthlyDetailModalView(for group: MonthlyFastSummaryGroup) -> some View {
-        NavigationStack {
+        let calendar = Calendar.current
+        var weightsByDay: [Date: WeightRecord] = [:]
+        weightsByDay.reserveCapacity(weightRecords.count)
+        for w in weightRecords {
+            let day = calendar.startOfDay(for: w.date)
+            if weightsByDay[day] == nil {
+                weightsByDay[day] = w
+            }
+        }
+
+        return NavigationStack {
             ZStack {
                 themeManager.backgroundColor
                     .ignoresSafeArea()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         // Full Monthly Statistics Grid
                         VStack(alignment: .leading, spacing: 12) {
                             Text("MONTHLY STATISTICS")
@@ -683,9 +702,7 @@ struct HistoryView: View {
                                 .foregroundStyle(themeManager.secondaryTextColor)
 
                             ForEach(PeakFastZone.allCases) { zone in
-                                let count = group.records.filter {
-                                    PeakFastZone.from(hours: $0.durationHours) == zone
-                                }.count
+                                let count = group.zoneCounts[zone] ?? 0
                                 HStack(spacing: 10) {
                                     Circle()
                                         .fill(zone.color)
@@ -711,7 +728,7 @@ struct HistoryView: View {
                         )
 
                         // Complete Chronological List of Fasts for this Month
-                        VStack(alignment: .leading, spacing: 10) {
+                        LazyVStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text("ALL FASTS IN \(group.title.uppercased())")
                                     .font(.system(size: 11, weight: .bold))
@@ -725,7 +742,7 @@ struct HistoryView: View {
                             .padding(.horizontal, 4)
 
                             ForEach(group.records) { record in
-                                fastHistoryCard(for: record)
+                                fastHistoryCard(for: record, weightsByDay: weightsByDay)
                                     .contextMenu {
                                         Button {
                                             openEditFastSheet(for: record)
@@ -774,10 +791,12 @@ struct HistoryView: View {
         }
     }
 
-    private func fastHistoryCard(for record: FastRecord) -> some View {
+    private func fastHistoryCard(for record: FastRecord, weightsByDay: [Date: WeightRecord]) -> some View {
+        let calendar = Calendar.current
         let endDate = record.endDate ?? .now
         let peakZone = PeakFastZone.from(hours: record.durationHours)
-        let matchingWeight = coincidingWeight(for: record)
+        let matchingWeight = weightsByDay[calendar.startOfDay(for: endDate)]
+            ?? weightsByDay[calendar.startOfDay(for: record.startDate)]
 
         return Button {
             openEditFastSheet(for: record)
@@ -1023,41 +1042,6 @@ struct HistoryView: View {
         .preferredColorScheme(.dark)
     }
 
-    // MARK: - 6. CSV Export Engine
-
-    /// Formats all completed SwiftData `FastRecord` entries into:
-    /// `Date,Start_Time,End_Time,Duration_Hours,Max_Zone,Weight_Kg`
-    private func generateCSVExport() -> String {
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyy-MM-dd"
-
-        let timeFormatter = DateFormatter()
-        timeFormatter.dateFormat = "yyyy-MM-dd HH:mm"
-
-        var lines: [String] = [
-            "Date,Start_Time,End_Time,Duration_Hours,Max_Zone,Weight_Kg"
-        ]
-
-        for fast in completedFastRecords {
-            let endDate = fast.endDate ?? .now
-            let dateCol = dateFormatter.string(from: endDate)
-            let startCol = timeFormatter.string(from: fast.startDate)
-            let endCol = timeFormatter.string(from: endDate)
-            let hoursCol = String(format: "%.2f", fast.durationHours)
-            let maxZoneCol = PeakFastZone.from(hours: fast.durationHours).csvLabel
-            let weightCol: String = {
-                if let w = coincidingWeight(for: fast) {
-                    return String(format: "%.1f", w.weightKg)
-                }
-                return ""
-            }()
-
-            lines.append("\(dateCol),\(startCol),\(endCol),\(hoursCol),\(maxZoneCol),\(weightCol)")
-        }
-
-        return lines.joined(separator: "\n")
-    }
-
     // MARK: - Toast Banner
 
     private func toastBanner(message: String) -> some View {
@@ -1081,28 +1065,58 @@ struct HistoryView: View {
         )
     }
 
-    // MARK: - Monthly Grouping & Lookup Helpers
+    // MARK: - Cached DateFormatters & Monthly Grouping Helpers
 
-    private func buildMonthlyGroups() -> [MonthlyFastSummaryGroup] {
-        let idFormatter = DateFormatter()
-        idFormatter.locale = Locale(identifier: "en_US_POSIX")
-        idFormatter.dateFormat = "yyyy-MM"
+    private static let monthTitleFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MMMM yyyy"
+        return df
+    }()
 
-        let titleFormatter = DateFormatter()
-        titleFormatter.dateFormat = "MMMM yyyy"
+    private static let weekdayFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "EEE"
+        return df
+    }()
 
-        var buckets: [String: (title: String, records: [FastRecord])] = [:]
+    private static let dayNumberFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "d"
+        return df
+    }()
 
-        for record in completedFastRecords {
+    private static let shortCardDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MMM d, yyyy"
+        return df
+    }()
+
+    private static let fullCardDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "EEE, MMM d, yyyy"
+        return df
+    }()
+
+    private func buildMonthlyGroups(from completed: [FastRecord]) -> [MonthlyFastSummaryGroup] {
+        let calendar = Calendar.current
+        var buckets: [Int: (id: String, title: String, records: [FastRecord])] = [:]
+
+        for record in completed {
             let refDate = record.endDate ?? record.startDate
-            let key = idFormatter.string(from: refDate)
-            if buckets[key] == nil {
-                buckets[key] = (title: titleFormatter.string(from: refDate), records: [])
+            let comps = calendar.dateComponents([.year, .month], from: refDate)
+            let year = comps.year ?? 0
+            let month = comps.month ?? 0
+            let sortKey = year * 100 + month
+
+            if buckets[sortKey] == nil {
+                let id = String(format: "%04d-%02d", year, month)
+                let title = Self.monthTitleFormatter.string(from: refDate)
+                buckets[sortKey] = (id: id, title: title, records: [])
             }
-            buckets[key]?.records.append(record)
+            buckets[sortKey]?.records.append(record)
         }
 
-        // Sort keys descending so newest month is always first ("2026-11", "2026-10", ...)
+        // Sort integer keys descending so newest month is always first (202611, 202610, ...)
         let sortedKeys = buckets.keys.sorted(by: >)
         return sortedKeys.compactMap { key in
             guard let entry = buckets[key] else { return nil }
@@ -1110,7 +1124,7 @@ struct HistoryView: View {
                 ($0.endDate ?? $0.startDate) > ($1.endDate ?? $1.startDate)
             }
             return MonthlyFastSummaryGroup(
-                id: key,
+                id: entry.id,
                 title: entry.title,
                 records: sortedRecords
             )
@@ -1123,51 +1137,47 @@ struct HistoryView: View {
         let hours: Double
     }
 
-    private func consistencyDaySlots(count: Int) -> [ConsistencySlot] {
+    private func consistencyDaySlots(count: Int, completed: [FastRecord]) -> [ConsistencySlot] {
         let calendar = Calendar.current
         let todayStart = calendar.startOfDay(for: Date.now)
-        let weekdayFormatter = DateFormatter()
-        weekdayFormatter.dateFormat = count <= 7 ? "EEE" : "d"
+        let windowStart = calendar.date(byAdding: .day, value: -(count - 1), to: todayStart) ?? todayStart
+        let labelFormatter = count <= 7 ? Self.weekdayFormatter : Self.dayNumberFormatter
+
+        // Index only fasts ending inside the 7D / 14D window (early-exit since `completed` is sorted newest-first)
+        var hoursByDay: [Date: Double] = [:]
+        for fast in completed {
+            let end = fast.endDate ?? fast.startDate
+            if end < windowStart {
+                // Allow slight out-of-order endDate vs startDate for multi-day fasts
+                if fast.startDate < windowStart.addingTimeInterval(-7 * 86_400) {
+                    break
+                }
+                continue
+            }
+            let day = calendar.startOfDay(for: end)
+            if hoursByDay[day] == nil {
+                hoursByDay[day] = fast.durationHours
+            }
+        }
 
         return (0..<count).reversed().map { offset in
             let dayDate = calendar.date(byAdding: .day, value: -offset, to: todayStart) ?? todayStart
-            let nextDay = calendar.date(byAdding: .day, value: 1, to: dayDate) ?? dayDate
-
-            let matchingFast = completedFastRecords.first { fast in
-                let end = fast.endDate ?? fast.startDate
-                return end >= dayDate && end < nextDay
-            }
             return ConsistencySlot(
                 date: dayDate,
-                shortLabel: weekdayFormatter.string(from: dayDate),
-                hours: matchingFast?.durationHours ?? 0.0
+                shortLabel: labelFormatter.string(from: dayDate),
+                hours: hoursByDay[dayDate] ?? 0.0
             )
-        }
-    }
-
-    /// Finds a `WeightRecord` logged on the same calendar day as the fast's end or start date.
-    private func coincidingWeight(for fast: FastRecord) -> WeightRecord? {
-        let calendar = Calendar.current
-        let endDate = fast.endDate ?? fast.startDate
-        return weightRecords.first { w in
-            calendar.isDate(w.date, inSameDayAs: endDate) ||
-            calendar.isDate(w.date, inSameDayAs: fast.startDate)
         }
     }
 
     private func formatRelativeCardDateHeader(_ date: Date) -> String {
         let calendar = Calendar.current
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d, yyyy"
-
         if calendar.isDateInToday(date) {
-            return "Today, \(formatter.string(from: date))"
+            return "Today, \(Self.shortCardDateFormatter.string(from: date))"
         } else if calendar.isDateInYesterday(date) {
-            return "Yesterday, \(formatter.string(from: date))"
+            return "Yesterday, \(Self.shortCardDateFormatter.string(from: date))"
         } else {
-            let fullFormatter = DateFormatter()
-            fullFormatter.dateFormat = "EEE, MMM d, yyyy"
-            return fullFormatter.string(from: date)
+            return Self.fullCardDateFormatter.string(from: date)
         }
     }
 

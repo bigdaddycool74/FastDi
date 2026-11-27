@@ -20,10 +20,12 @@ struct SharedFastState: Codable, Equatable {
     static let userDefaultsKey = "fastdi.sharedFastState.v1"
     /// Key used inside `NSUbiquitousKeyValueStore.default` for lightweight widget JSON sync.
     static let ubiquitousKVStoreKey = "fastdi.widget.sharedFastState.v1.json"
-    /// Legacy key used for backward compatibility.
-    static let legacyPayloadKey = "fasting.widgetPayloadJSON"
     /// Shared container JSON file name inside `containerURL(forSecurityApplicationGroupIdentifier: "group.07ebc045030d1934.1")`.
     static let sharedContainerFileName = "fastdi_widget_state.json"
+
+    /// Serial background queue so multi-channel widget I/O (disk, UserDefaults, KVS, Keychain, WidgetKit)
+    /// never blocks the Main Thread during app launch or tab switching.
+    private static let ioQueue = DispatchQueue(label: "com.fastdi.sharedFastState.io", qos: .utility)
 
     let isFasting: Bool
     let startDate: Date?
@@ -52,17 +54,6 @@ struct SharedFastState: Codable, Equatable {
         self.stageColorHex = stageColorHex
         self.lastCompletedFastHours = lastCompletedFastHours
         self.updatedAt = updatedAt
-    }
-
-    /// Resolved target goal hours (defaults to `16.0` for gauge/bar progression when in Flexi / 0h mode).
-    var effectiveGoalHours: Double {
-        goalHours > 0 ? goalHours : 16.0
-    }
-
-    /// Short goal badge label (e.g., `"16h"` or `"24h"`).
-    var goalShortLabel: String {
-        let hours = Int(effectiveGoalHours.rounded())
-        return "\(hours)h"
     }
 
     // MARK: - App Group Discovery
@@ -95,14 +86,16 @@ struct SharedFastState: Codable, Equatable {
     /// 3) `NSUbiquitousKeyValueStore.default` (so the widget extension always receives the active fast even if third-party signing strips `.appex` App Groups)
     /// 4) Shared Keychain
     static func save(_ state: SharedFastState, reloadTimelines: Bool = true) {
+        ioQueue.async {
+            performSave(state, reloadTimelines: reloadTimelines)
+        }
+    }
+
+    private static func performSave(_ state: SharedFastState, reloadTimelines: Bool) {
         guard let encodedData = try? JSONEncoder().encode(state) else { return }
 
         // Channel 1: App Group Shared Container JSON File (`group.07ebc045030d1934.1/fastdi_widget_state.json`)
-        if let primaryContainerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: primaryAppGroupID) {
-            let fileURL = primaryContainerURL.appendingPathComponent(sharedContainerFileName)
-            try? encodedData.write(to: fileURL, options: [.atomic])
-        }
-        for groupID in candidateAppGroupIDs where groupID != primaryAppGroupID {
+        for groupID in candidateAppGroupIDs {
             if let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
                 let fileURL = containerURL.appendingPathComponent(sharedContainerFileName)
                 try? encodedData.write(to: fileURL, options: [.atomic])
@@ -110,20 +103,11 @@ struct SharedFastState: Codable, Equatable {
         }
 
         // Channel 2: App Group UserDefaults (`UserDefaults(suiteName: "group.07ebc045030d1934.1")`)
-        var stores: [UserDefaults] = []
-        if let primarySuite = UserDefaults(suiteName: primaryAppGroupID) {
-            stores.append(primarySuite)
-        }
-        for groupID in candidateAppGroupIDs where groupID != primaryAppGroupID {
-            if let suite = UserDefaults(suiteName: groupID) {
-                stores.append(suite)
-            }
-        }
+        var stores: [UserDefaults] = candidateAppGroupIDs.compactMap { UserDefaults(suiteName: $0) }
         stores.append(.standard)
 
         for store in stores {
             store.set(encodedData, forKey: userDefaultsKey)
-            store.set(encodedData, forKey: legacyPayloadKey)
             store.set(state.isFasting, forKey: "isFasting")
             if let startDate = state.startDate {
                 store.set(startDate.timeIntervalSince1970, forKey: "startDate")
@@ -138,7 +122,6 @@ struct SharedFastState: Codable, Equatable {
             if let lastCompleted = state.lastCompletedFastHours {
                 store.set(lastCompleted, forKey: "lastCompletedFastHours")
             }
-            store.synchronize()
         }
 
         // Channel 3: NSUbiquitousKeyValueStore.default (works across app & widget under wildcard ubiquity-kvstore-identifier M8CDNJ6X6H.*)
@@ -169,7 +152,6 @@ struct SharedFastState: Codable, Equatable {
         if reloadTimelines {
             #if canImport(WidgetKit)
             WidgetCenter.shared.reloadTimelines(ofKind: "FastDiWidget")
-            WidgetCenter.shared.reloadAllTimelines()
             #endif
         }
     }
@@ -184,18 +166,7 @@ struct SharedFastState: Codable, Equatable {
         var candidates: [SharedFastState] = []
 
         // 1. Check App Group Shared Container File (`group.07ebc045030d1934.1/fastdi_widget_state.json`)
-        let primaryContainerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: primaryAppGroupID
-        )
-        if let primaryContainerURL {
-            let fileURL = primaryContainerURL.appendingPathComponent(sharedContainerFileName)
-            if let fileData = try? Data(contentsOf: fileURL),
-               let decoded = try? JSONDecoder().decode(SharedFastState.self, from: fileData) {
-                candidates.append(decoded)
-            }
-        }
-
-        for groupID in candidateAppGroupIDs where groupID != primaryAppGroupID {
+        for groupID in candidateAppGroupIDs {
             if let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
                 let fileURL = containerURL.appendingPathComponent(sharedContainerFileName)
                 if let fileData = try? Data(contentsOf: fileURL),
@@ -234,12 +205,8 @@ struct SharedFastState: Codable, Equatable {
             }
         }
 
-        // 3. Always check NSUbiquitousKeyValueStore.default (especially critical when primaryContainerURL == nil)
-        if primaryContainerURL == nil || candidates.isEmpty || !candidates.contains(where: { $0.isFasting }) {
-            if let kvsState = loadFromUbiquitousKeyValueStore() {
-                candidates.append(kvsState)
-            }
-        } else if let kvsState = loadFromUbiquitousKeyValueStore() {
+        // 3. Always check NSUbiquitousKeyValueStore.default (essential when App Group container is unavailable)
+        if let kvsState = loadFromUbiquitousKeyValueStore() {
             candidates.append(kvsState)
         }
 

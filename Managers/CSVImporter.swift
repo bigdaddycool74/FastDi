@@ -103,15 +103,7 @@ enum CSVImporter {
         throw CSVImportError.unreadableFile("File data was empty or inaccessible at \(url.lastPathComponent).")
     }
 
-    // MARK: - Public URL & In-Memory Data Import APIs
-
-    /// Convenience wrapper that reads `url` bytes into memory and imports fasts.
-    @MainActor
-    static func importFasts(from url: URL, context: ModelContext) throws -> Int {
-        let data = try readFileBytesInMemory(from: url)
-        let summary = try importFasts(from: data, context: context)
-        return summary.importedCount
-    }
+    // MARK: - Public In-Memory Data Import APIs
 
     /// Imports fasting sessions directly from in-memory file bytes (`Data`).
     /// Supports Fasty CSV (`start_date,end_date,goal_in_sec`), FastDi CSV, and JSON arrays.
@@ -241,14 +233,6 @@ enum CSVImporter {
         )
     }
 
-    /// Convenience wrapper that reads `url` bytes into memory and imports weights.
-    @MainActor
-    static func importWeights(from url: URL, context: ModelContext) throws -> Int {
-        let data = try readFileBytesInMemory(from: url)
-        let summary = try importWeights(from: data, context: context)
-        return summary.importedCount
-    }
-
     /// Imports weight measurements directly from in-memory file bytes (`Data`).
     /// Supports Fasty CSV (`weight_in_kg,date,apple_health_id`), generic weight CSVs, and JSON arrays.
     @MainActor
@@ -279,9 +263,6 @@ enum CSVImporter {
                 found: headers
             )
         }
-
-        // Optional `apple_health_id` column is recognized if present
-        _ = headers.firstIndex(where: { $0 == "apple_health_id" })
 
         // Fetch existing WeightRecord entries to deduplicate by timestamp (rounded to nearest second)
         let existingWeights = (try? context.fetch(FetchDescriptor<WeightRecord>())) ?? []
@@ -640,5 +621,72 @@ enum CSVImporter {
         }
 
         return rows
+    }
+}
+
+/// Lazily generates CSV exports on demand (never inside SwiftUI `body`) using O(F + W) day-indexed lookups
+/// and cached `DateFormatter` instances.
+enum CSVExporter {
+    private static let dateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        return df
+    }()
+
+    private static let timeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm"
+        return df
+    }()
+
+    /// Builds CSV rows (`Date,Start_Time,End_Time,Duration_Hours,Max_Zone,Weight_Kg`) in O(F + W) time.
+    static func generateFastingCSV(
+        fastRecords: [FastRecord],
+        weightRecords: [WeightRecord]
+    ) -> String {
+        let calendar = Calendar.current
+        var weightsByDay: [Date: WeightRecord] = [:]
+        weightsByDay.reserveCapacity(weightRecords.count)
+        for weight in weightRecords {
+            let day = calendar.startOfDay(for: weight.date)
+            if weightsByDay[day] == nil {
+                weightsByDay[day] = weight
+            }
+        }
+
+        var lines: [String] = []
+        lines.reserveCapacity(fastRecords.count + 1)
+        lines.append("Date,Start_Time,End_Time,Duration_Hours,Max_Zone,Weight_Kg")
+
+        for fast in fastRecords {
+            guard let endDate = fast.endDate else { continue }
+            let dateCol = dateFormatter.string(from: endDate)
+            let startCol = timeFormatter.string(from: fast.startDate)
+            let endCol = timeFormatter.string(from: endDate)
+            let hoursCol = String(format: "%.2f", fast.durationHours)
+            let zoneCol = PeakFastZone.from(hours: fast.durationHours).csvLabel
+            let matchingWeight = weightsByDay[calendar.startOfDay(for: endDate)]
+                ?? weightsByDay[calendar.startOfDay(for: fast.startDate)]
+            let weightCol = matchingWeight.map { String(format: "%.1f", $0.weightKg) } ?? ""
+            lines.append("\(dateCol),\(startCol),\(endCol),\(hoursCol),\(zoneCol),\(weightCol)")
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    /// Writes the generated CSV to a temporary file suitable for `UIActivityViewController`.
+    static func writeFastingCSVFile(
+        fastRecords: [FastRecord],
+        weightRecords: [WeightRecord],
+        fileName: String
+    ) -> URL? {
+        let csv = generateFastingCSV(fastRecords: fastRecords, weightRecords: weightRecords)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        do {
+            try csv.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
     }
 }

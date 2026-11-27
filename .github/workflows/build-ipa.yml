@@ -93,7 +93,7 @@ jobs:
           if [ -n "$WIDGET_PATH" ] && [ -d "$WIDGET_PATH" ]; then
             echo "Embedding WidgetKit extension from: $WIDGET_PATH"
             mkdir -p Payload/FastDi.app/PlugIns
-            rm -rf Payload/FastDi.app/PlugIns/FastDiWidgetExtension.appex Payload/FastDi.app/PlugIns/FastDiWidget.appex
+            rm -rf Payload/FastDi.app/PlugIns/FastDiWidgetExtension.appex
             cp -R "$WIDGET_PATH" Payload/FastDi.app/PlugIns/FastDiWidgetExtension.appex
             codesign --force --sign - --entitlements FastDiWidgetExtension.entitlements Payload/FastDi.app/PlugIns/FastDiWidgetExtension.appex
             echo "Verifying embedded Mach-O entitlements in Payload/FastDi.app/PlugIns/FastDiWidgetExtension.appex:"

@@ -21,20 +21,6 @@ enum AppThemePalette: String, CaseIterable, Codable, Identifiable {
         "OLED Midnight • \(rawValue)"
     }
 
-    var hexPreview: String {
-        switch self {
-        case .sapphireBlue: return "#3B82F6"
-        case .emeraldGreen: return "#10B981"
-        case .neonViolet: return "#A855F7"
-        case .vividCoral: return "#F43F5E"
-        case .electricCyan: return "#06B6D4"
-        case .deepTeal: return "#14B8A6"
-        case .solarAmber: return "#F59E0B"
-        case .bloodOrange: return "#F97316"
-        case .sandWarmStone: return "#C27D56"
-        }
-    }
-
     /// Pure AMOLED True Black (#000000) canvas across all 9 presets.
     var backgroundColor: Color {
         Color(red: 0.0, green: 0.0, blue: 0.0) // #000000
@@ -133,12 +119,6 @@ final class ThemeManager {
         }
     }
 
-    /// Alias for `currentTheme` maintaining backward compatibility across views.
-    var selectedPalette: AppThemePalette {
-        get { currentTheme }
-        set { currentTheme = newValue }
-    }
-
     /// Preferred display unit (`kg` or `lbs`) across Weight and Settings tabs.
     var weightUnit: WeightUnit {
         didSet {
@@ -180,9 +160,6 @@ final class ThemeManager {
             defaults.set(ketosisAlert18hEnabled, forKey: StorageKeys.ketosisAlert18hEnabled)
         }
     }
-
-    /// Tracks current local notification authorization state.
-    private(set) var notificationPermissionGranted: Bool = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -235,11 +212,8 @@ final class ThemeManager {
     func requestNotificationPermission() async -> Bool {
         let center = UNUserNotificationCenter.current()
         do {
-            let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
-            self.notificationPermissionGranted = granted
-            return granted
+            return try await center.requestAuthorization(options: [.alert, .sound, .badge])
         } catch {
-            self.notificationPermissionGranted = false
             return false
         }
     }
@@ -292,17 +266,4 @@ final class ThemeManager {
     var secondaryAccentColor: Color { currentTheme.secondaryAccentColor }
     var primaryTextColor: Color { currentTheme.primaryTextColor }
     var secondaryTextColor: Color { currentTheme.secondaryTextColor }
-
-    var ringGradient: AngularGradient {
-        AngularGradient(
-            gradient: Gradient(colors: [
-                currentTheme.accentColor,
-                currentTheme.secondaryAccentColor,
-                currentTheme.accentColor
-            ]),
-            center: .center,
-            startAngle: .degrees(-90),
-            endAngle: .degrees(270)
-        )
-    }
 }

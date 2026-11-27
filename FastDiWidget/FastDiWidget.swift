@@ -107,19 +107,6 @@ struct FastDiWidgetEntry: TimelineEntry {
             lastCompletedFastHours: 18.5
         )
     }
-
-    static var idleSample: FastDiWidgetEntry {
-        FastDiWidgetEntry(
-            date: .now,
-            isFasting: false,
-            startDate: nil,
-            goalHours: 16,
-            protocolName: "16:8",
-            currentStage: "Ready to Fast",
-            stageColorHex: "#9CA3AF",
-            lastCompletedFastHours: nil
-        )
-    }
 }
 
 // MARK: - Timeline Provider

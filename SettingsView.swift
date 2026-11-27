@@ -24,15 +24,14 @@ struct SettingsView: View {
     @Environment(HealthKitManager.self) private var healthKitManager
     @Environment(ICloudBackupManager.self) private var iCloudBackupManager
 
-    @Query(sort: [SortDescriptor(\FastRecord.startDate, order: .reverse)])
-    private var fastRecords: [FastRecord]
-
-    @Query(sort: [SortDescriptor(\WeightRecord.date, order: .reverse)])
-    private var weightRecords: [WeightRecord]
+    /// Passed newest-first from `ContentView` to avoid redundant SQLite queries on tab switches.
+    var fastRecords: [FastRecord] = []
+    var weightRecords: [WeightRecord] = []
 
     @State private var showingThemeModal = false
     @State private var showingResetConfirmation = false
     @State private var activeCSVImportKind: CSVImportKind?
+    @State private var exportedCSVFile: ExportedCSVFile?
     @State private var importAlertTitle = ""
     @State private var importAlertMessage = ""
     @State private var showingImportAlert = false
@@ -55,7 +54,7 @@ struct SettingsView: View {
                     .ignoresSafeArea()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 22) {
+                    LazyVStack(spacing: 22) {
                         appearanceCompactSection
                         unitsAndFastingDefaultsSection(bindableTheme: $bindableTheme)
                         milestoneNotificationsSection(bindableTheme: $bindableTheme)
@@ -116,6 +115,9 @@ struct SettingsView: View {
                     handleInMemoryCSVImport(kind: importKind, result: result)
                 }
                 .ignoresSafeArea()
+            }
+            .sheet(item: $exportedCSVFile) { file in
+                ActivityShareSheet(activityItems: [file.url])
             }
             .alert(importAlertTitle, isPresented: $showingImportAlert) {
                 Button("OK", role: .cancel) {}
@@ -269,13 +271,15 @@ struct SettingsView: View {
 
     // MARK: - 2. Units & Fasting Defaults
 
+    private static let standardFastingOptions: [(id: String, title: String, subtitle: String, preset: FastingPreset?)] = [
+        ("Flexi", "Flexi (Open-ended)", "Counts upward along 0–24h milestones without a deadline", nil),
+        ("16:8", "16:8 LeanGains", "16h fast • 8h feeding window (Fat Burning)", FastingPreset.presets.first { $0.id == "16:8" }),
+        ("18:6", "18:6 Ketogenic", "18h fast • 6h feeding window (Ketosis)", FastingPreset.presets.first { $0.id == "18:6" }),
+        ("24:0", "OMAD (24h)", "24h one meal a day • Deep Ketosis & Autophagy", FastingPreset.presets.first { $0.id == "24:0" })
+    ]
+
     private func unitsAndFastingDefaultsSection(bindableTheme: Bindable<ThemeManager>) -> some View {
-        let standardOptions: [(id: String, title: String, subtitle: String, preset: FastingPreset?)] = [
-            ("Flexi", "Flexi (Open-ended)", "Counts upward along 0–24h milestones without a deadline", nil),
-            ("16:8", "16:8 LeanGains", "16h fast • 8h feeding window (Fat Burning)", FastingPreset.presets.first { $0.id == "16:8" }),
-            ("18:6", "18:6 Ketogenic", "18h fast • 6h feeding window (Ketosis)", FastingPreset.presets.first { $0.id == "18:6" }),
-            ("24:0", "OMAD (24h)", "24h one meal a day • Deep Ketosis & Autophagy", FastingPreset.presets.first { $0.id == "24:0" })
-        ]
+        let standardOptions = Self.standardFastingOptions
 
         return VStack(alignment: .leading, spacing: 12) {
             sectionHeader(title: "UNITS & FASTING DEFAULTS", icon: "slider.horizontal.3")
@@ -1127,10 +1131,17 @@ struct SettingsView: View {
                 Divider()
                     .overlay(themeManager.borderColor)
 
-                ShareLink(
-                    item: generateFullCSVExport(),
-                    preview: SharePreview("Fasting & Weight Data Export (CSV)")
-                ) {
+                Button {
+                    if let url = CSVExporter.writeFastingCSVFile(
+                        fastRecords: fastRecords,
+                        weightRecords: weightRecords,
+                        fileName: "FastDi_Full_Export.csv"
+                    ) {
+                        exportedCSVFile = ExportedCSVFile(url: url)
+                    } else {
+                        triggerToast("Failed to generate CSV export", isError: true)
+                    }
+                } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "square.and.arrow.up.fill")
                             .font(.body)
@@ -1152,6 +1163,7 @@ struct SettingsView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(themeManager.secondaryTextColor)
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
@@ -1283,36 +1295,6 @@ struct SettingsView: View {
                 }
             }
         }
-    }
-
-    private func generateFullCSVExport() -> String {
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyy-MM-dd"
-
-        let timeFormatter = DateFormatter()
-        timeFormatter.dateFormat = "yyyy-MM-dd HH:mm"
-
-        let calendar = Calendar.current
-        var lines: [String] = [
-            "Date,Start_Time,End_Time,Duration_Hours,Max_Zone,Weight_Kg"
-        ]
-
-        for fast in fastRecords where fast.endDate != nil {
-            let endDate = fast.endDate ?? .now
-            let dateCol = dateFormatter.string(from: endDate)
-            let startCol = timeFormatter.string(from: fast.startDate)
-            let endCol = timeFormatter.string(from: endDate)
-            let hoursCol = String(format: "%.2f", fast.durationHours)
-            let zoneCol = PeakFastZone.from(hours: fast.durationHours).csvLabel
-            let matchingWeight = weightRecords.first { w in
-                calendar.isDate(w.date, inSameDayAs: endDate) ||
-                calendar.isDate(w.date, inSameDayAs: fast.startDate)
-            }
-            let weightCol = matchingWeight.map { String(format: "%.1f", $0.weightKg) } ?? ""
-            lines.append("\(dateCol),\(startCol),\(endCol),\(hoursCol),\(zoneCol),\(weightCol)")
-        }
-
-        return lines.joined(separator: "\n")
     }
 
     private func handleInMemoryCSVImport(

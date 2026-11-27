@@ -35,16 +35,21 @@ struct FastingApp: App {
                 .environment(iCloudBackupManager)
                 .preferredColorScheme(.dark)
                 .task {
-                    // Always push current active fast state to SharedFastState (App Group + iCloud KVS) and reload widget timelines on launch
+                    // Push current active fast state to SharedFastState asynchronously (off main thread)
                     timerManager.syncWidgetSharedState(reloadTimeline: true)
 
-                    await iCloudBackupManager.configureAndCheckInitialRestore(
+                    // Yield so initial UI frame and immediate tab switches are never contended
+                    await Task.yield()
+
+                    let didRestore = await iCloudBackupManager.configureAndCheckInitialRestore(
                         context: sharedModelContainer.mainContext,
                         timerManager: timerManager,
                         themeManager: themeManager
                     )
-                    // Re-sync widget state in case iCloud restore updated the active fast
-                    timerManager.syncWidgetSharedState(reloadTimeline: true)
+                    // Re-sync widget state only if iCloud restore updated the active fast
+                    if didRestore {
+                        timerManager.syncWidgetSharedState(reloadTimeline: true)
+                    }
 
                     healthKitManager.refreshAuthorizationStatus()
                     if healthKitManager.isAuthorizedOrConnected {
@@ -59,9 +64,6 @@ struct FastingApp: App {
                             )
                         }
                     }
-                }
-                .onAppear {
-                    timerManager.syncWidgetSharedState(reloadTimeline: true)
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {

@@ -8,21 +8,16 @@ struct AppleWatchWorkoutSummary: Identifiable, Equatable {
     let id: UUID
     let activityName: String
     let systemIcon: String
-    let startDate: Date
     let endDate: Date
     let durationMinutes: Int
     let activeEnergyKcal: Double
-    let sourceName: String
 }
 
 /// Summary returned after a manual or automatic two-way Apple Health sync.
 struct HealthKitSyncResult {
     let importedWeightCount: Int
-    let todayActiveCalories: Double
-    let workoutCount: Int
-
-    var todayActiveEnergyKcal: Double { todayActiveCalories }
-    var workoutsCount: Int { workoutCount }
+    let todayActiveEnergyKcal: Double
+    let workoutsCount: Int
 }
 
 @Observable
@@ -54,9 +49,6 @@ final class HealthKitManager {
 
     /// Timestamp of the last completed Apple Health sync.
     private(set) var lastSyncDate: Date?
-
-    /// Count of weight records imported from Apple Health in the most recent sync.
-    private(set) var lastImportedWeightCount: Int = 0
 
     /// Today's cumulative Active Energy Burned (`kcal`) read from Apple Watch / Apple Health.
     private(set) var todayActiveEnergyKcal: Double = 0.0
@@ -111,11 +103,6 @@ final class HealthKitManager {
             hasCompletedAuthorizationPrompt = true
             defaults.set(true, forKey: StorageKeys.hasConnectedHealthKit)
         }
-    }
-
-    /// True when write permission for Body Mass is explicitly granted.
-    var isAuthorizedToWriteBodyMass: Bool {
-        authorizationStatus == .sharingAuthorized
     }
 
     /// True when the user has connected Apple Health (either write-authorized or read-authorized after prompt).
@@ -176,14 +163,14 @@ final class HealthKitManager {
     @discardableResult
     func syncAllFromAppleHealth(context: ModelContext) async -> HealthKitSyncResult {
         guard isHealthDataAvailable else {
-            return HealthKitSyncResult(importedWeightCount: 0, todayActiveCalories: 0, workoutCount: 0)
+            return HealthKitSyncResult(importedWeightCount: 0, todayActiveEnergyKcal: 0, workoutsCount: 0)
         }
 
         refreshAuthorizationStatus()
         if !isAuthorizedOrConnected {
             let connected = await requestAuthorization()
             if !connected {
-                return HealthKitSyncResult(importedWeightCount: 0, todayActiveCalories: 0, workoutCount: 0)
+                return HealthKitSyncResult(importedWeightCount: 0, todayActiveEnergyKcal: 0, workoutsCount: 0)
             }
         }
 
@@ -201,7 +188,6 @@ final class HealthKitManager {
         let now = Date.now
         lastErrorMessage = nil
         lastSyncDate = now
-        lastImportedWeightCount = importedWeights
         defaults.set(now.timeIntervalSince1970, forKey: StorageKeys.lastSyncTimestamp)
 
         if importedWeights > 0 {
@@ -212,8 +198,8 @@ final class HealthKitManager {
 
         return HealthKitSyncResult(
             importedWeightCount: importedWeights,
-            todayActiveCalories: activeCalories,
-            workoutCount: workouts.count
+            todayActiveEnergyKcal: activeCalories,
+            workoutsCount: workouts.count
         )
     }
 
@@ -223,7 +209,12 @@ final class HealthKitManager {
     func importWeightsFromAppleHealth(context: ModelContext) async -> Int {
         guard let healthStore, let bodyMassType else { return 0 }
 
-        let samples: [HKQuantitySample] = await withCheckedContinuation { continuation in
+        let defaultSource = HKSource.default()
+        let appBundleId = Bundle.main.bundleIdentifier ?? "com.bigdaddycool74.FastDi"
+        let kiloUnit = HKUnit.gramUnit(with: .kilo)
+
+        // Filter and extract values off the main actor inside the HealthKit query callback
+        let candidateEntries: [(date: Date, weightKg: Double)] = await withCheckedContinuation { continuation in
             let sortDescriptor = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
             let query = HKSampleQuery(
                 sampleType: bodyMassType,
@@ -232,52 +223,56 @@ final class HealthKitManager {
                 sortDescriptors: [sortDescriptor]
             ) { _, results, _ in
                 let quantitySamples = (results as? [HKQuantitySample]) ?? []
-                continuation.resume(returning: quantitySamples)
+                var entries: [(date: Date, weightKg: Double)] = []
+                entries.reserveCapacity(quantitySamples.count)
+                for sample in quantitySamples {
+                    // 1. Skip samples written by FastDi itself (via HKSource.default(), bundle identifier, or metadata tag)
+                    let sampleSource = sample.sourceRevision.source
+                    if sampleSource == defaultSource || sampleSource.bundleIdentifier == appBundleId {
+                        continue
+                    }
+                    if let origin = sample.metadata?["FastDiOrigin"] as? String, origin == "FastDi" {
+                        continue
+                    }
+                    let weightKg = sample.quantity.doubleValue(for: kiloUnit)
+                    guard weightKg > 0 else { continue }
+                    entries.append((date: sample.startDate, weightKg: weightKg))
+                }
+                continuation.resume(returning: entries)
             }
             healthStore.execute(query)
         }
 
-        guard !samples.isEmpty else { return 0 }
+        guard !candidateEntries.isEmpty else { return 0 }
 
-        let defaultSource = HKSource.default()
-        let appBundleId = Bundle.main.bundleIdentifier ?? "com.bigdaddycool74.FastDi"
-
+        // 2. O(1) bucketed deduplication against existing SwiftData WeightRecord timestamps (±90s tolerance)
         let existingRecords = (try? context.fetch(FetchDescriptor<WeightRecord>())) ?? []
-        var existingTimestamps: [TimeInterval] = existingRecords.map { $0.date.timeIntervalSince1970 }
-        var seenMinuteKeys = Set<Int>(existingRecords.map { Int(($0.date.timeIntervalSince1970 / 60.0).rounded()) })
+        var timeBuckets: [Int: [TimeInterval]] = [:]
+        timeBuckets.reserveCapacity(existingRecords.count)
+        for record in existingRecords {
+            let ts = record.date.timeIntervalSince1970
+            let bucket = Int((ts / 90.0).rounded(.down))
+            timeBuckets[bucket, default: []].append(ts)
+        }
 
-        let kiloUnit = HKUnit.gramUnit(with: .kilo)
         var importedCount = 0
 
-        for sample in samples {
-            // 1. Skip samples written by FastDi itself (via HKSource.default(), bundle identifier, or metadata tag)
-            let sampleSource = sample.sourceRevision.source
-            if sampleSource == defaultSource || sampleSource.bundleIdentifier == appBundleId {
-                continue
+        for entry in candidateEntries {
+            let sampleTime = entry.date.timeIntervalSince1970
+            let bucket = Int((sampleTime / 90.0).rounded(.down))
+
+            var isDuplicate = false
+            for b in (bucket - 1)...(bucket + 1) {
+                if let existingInBucket = timeBuckets[b],
+                   existingInBucket.contains(where: { abs($0 - sampleTime) <= 90.0 }) {
+                    isDuplicate = true
+                    break
+                }
             }
-            if let origin = sample.metadata?["FastDiOrigin"] as? String, origin == "FastDi" {
-                continue
-            }
+            if isDuplicate { continue }
 
-            let weightKg = sample.quantity.doubleValue(for: kiloUnit)
-            guard weightKg > 0 else { continue }
-
-            let sampleTime = sample.startDate.timeIntervalSince1970
-            let minuteKey = Int((sampleTime / 60.0).rounded())
-
-            // 2. Deduplicate against existing SwiftData WeightRecord timestamps (within same minute or ±90s)
-            if seenMinuteKeys.contains(minuteKey) {
-                continue
-            }
-            let hasCloseTimestamp = existingTimestamps.contains { abs($0 - sampleTime) <= 90.0 }
-            if hasCloseTimestamp {
-                continue
-            }
-
-            seenMinuteKeys.insert(minuteKey)
-            existingTimestamps.append(sampleTime)
-
-            let record = WeightRecord(date: sample.startDate, weightKg: weightKg)
+            timeBuckets[bucket, default: []].append(sampleTime)
+            let record = WeightRecord(date: entry.date, weightKg: entry.weightKg)
             context.insert(record)
             importedCount += 1
         }
@@ -348,11 +343,9 @@ final class HealthKitManager {
                         id: workout.uuid,
                         activityName: meta.name,
                         systemIcon: meta.icon,
-                        startDate: workout.startDate,
                         endDate: workout.endDate,
                         durationMinutes: durationMins,
-                        activeEnergyKcal: energyKcal,
-                        sourceName: workout.sourceRevision.source.name
+                        activeEnergyKcal: energyKcal
                     )
                 }
                 continuation.resume(returning: mapped)
@@ -370,13 +363,6 @@ final class HealthKitManager {
     @MainActor
     @discardableResult
     func writeWeight(weightKg: Double, date: Date = .now) async -> Bool {
-        await saveWeight(weightKg: weightKg, date: date)
-    }
-
-    /// Writes a body mass measurement in kilograms (`HKQuantityType(.bodyMass)`) to Apple Health.
-    @MainActor
-    @discardableResult
-    func saveWeight(weightKg: Double, date: Date = .now) async -> Bool {
         guard let healthStore, let bodyMassType else {
             statusMessage = "Apple Health is unavailable on this device."
             return false

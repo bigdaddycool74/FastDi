@@ -7,8 +7,8 @@ struct TimerView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(HealthKitManager.self) private var healthKitManager
 
-    @Query(sort: \WeightRecord.date, order: .reverse)
-    private var weightRecords: [WeightRecord]
+    /// Passed newest-first from `ContentView` to avoid redundant SQLite queries on tab switches.
+    var weightRecords: [WeightRecord] = []
 
     @State private var showingStartDatePicker = false
     @State private var editedStartDate: Date = .now
@@ -27,51 +27,45 @@ struct TimerView: View {
     private let dialRadius: CGFloat = 140.0
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                themeManager.backgroundColor
-                    .ignoresSafeArea()
+        ZStack {
+            themeManager.backgroundColor
+                .ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    topQuickBar
-                        .padding(.horizontal, 24)
-                        .padding(.top, 8)
+            VStack(spacing: 0) {
+                topQuickBar
+                    .padding(.horizontal, 24)
+                    .padding(.top, 8)
 
-                    Spacer(minLength: 12)
+                Spacer(minLength: 12)
 
-                    centralDialView
-                        .padding(.vertical, 8)
+                centralDialView
+                    .padding(.vertical, 8)
 
-                    Spacer(minLength: 16)
+                Spacer(minLength: 16)
 
-                    startedAndGoalSection
-                        .padding(.horizontal, 28)
+                startedAndGoalSection
+                    .padding(.horizontal, 28)
 
-                    Spacer(minLength: 24)
+                Spacer(minLength: 24)
 
-                    primaryActionButton
-                        .padding(.bottom, 24)
-                }
+                primaryActionButton
+                    .padding(.bottom, 24)
             }
-            .toolbar(.hidden, for: .navigationBar)
-            .onAppear {
-                timerManager.syncWidgetSharedState(reloadTimeline: true)
-            }
-            .sheet(isPresented: $showingFastingZonesSheet) {
-                fastingZonesModalSheet
-            }
-            .sheet(isPresented: $showingStartDatePicker) {
-                adjustStartTimeSheet
-            }
-            .sheet(isPresented: $showingEndDatePicker) {
-                confirmEndFastSheet
-            }
-            .sheet(isPresented: $showingGoalSheet) {
-                editGoalAndFlexiSheet
-            }
-            .sheet(isPresented: $showingQuickWeightSheet) {
-                quickLogWeightSheet
-            }
+        }
+        .sheet(isPresented: $showingFastingZonesSheet) {
+            fastingZonesModalSheet
+        }
+        .sheet(isPresented: $showingStartDatePicker) {
+            adjustStartTimeSheet
+        }
+        .sheet(isPresented: $showingEndDatePicker) {
+            confirmEndFastSheet
+        }
+        .sheet(isPresented: $showingGoalSheet) {
+            editGoalAndFlexiSheet
+        }
+        .sheet(isPresented: $showingQuickWeightSheet) {
+            quickLogWeightSheet
         }
     }
 

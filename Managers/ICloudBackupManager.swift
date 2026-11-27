@@ -62,9 +62,6 @@ struct ICloudRestoreOutcome {
     let success: Bool
     let restoredFastsCount: Int
     let restoredWeightsCount: Int
-    let totalFastsInCloud: Int
-    let totalWeightsInCloud: Int
-    let backupDate: Date?
     let message: String
 }
 
@@ -111,6 +108,9 @@ final class ICloudBackupManager {
             defaults.set(isAutoBackupEnabled, forKey: Keys.autoBackupEnabled)
         }
     }
+
+    /// True if a valid backup payload exists in `NSUbiquitousKeyValueStore` (cached so views never load KVS data in `body`).
+    private(set) var hasCloudBackup: Bool = false
 
     /// Whether a backup or restore operation is currently in progress.
     private(set) var isBusy: Bool = false
@@ -174,12 +174,6 @@ final class ICloudBackupManager {
 
     // MARK: - Computed Formatting Helpers for Settings UI
 
-    /// True if a valid backup payload exists in `NSUbiquitousKeyValueStore`.
-    var hasCloudBackup: Bool {
-        kvStore.data(forKey: Keys.compressedPayloadKey) != nil
-            || kvStore.data(forKey: Keys.rawPayloadKey) != nil
-    }
-
     /// Formatted string such as `"4.2 KB / 1,024 KB used"` (or `"0.4 KB / 1,024 KB used"`).
     var formattedQuotaUsage: String {
         let usedKB = Double(compressedPayloadBytes) / 1024.0
@@ -213,12 +207,14 @@ final class ICloudBackupManager {
 
     /// Registers references to the app's `ModelContext`, `TimerManager`, and `ThemeManager`,
     /// synchronizes `NSUbiquitousKeyValueStore`, and checks if an automatic restore is needed on a fresh install.
+    /// Returns `true` if an automatic restore updated local data/active fast state.
     @MainActor
+    @discardableResult
     func configureAndCheckInitialRestore(
         context: ModelContext,
         timerManager: TimerManager,
         themeManager: ThemeManager
-    ) async {
+    ) async -> Bool {
         self.modelContextRef = context
         self.timerManagerRef = timerManager
         self.themeManagerRef = themeManager
@@ -238,7 +234,7 @@ final class ICloudBackupManager {
                     isAutomatic: true
                 )
             }
-            return
+            return false
         }
 
         let localFastsCount = (try? context.fetchCount(FetchDescriptor<FastRecord>())) ?? 0
@@ -257,6 +253,7 @@ final class ICloudBackupManager {
             )
             if outcome.success {
                 statusMessage = "Automatically restored \(outcome.restoredFastsCount) fasts & \(outcome.restoredWeightsCount) weights from iCloud."
+                return true
             }
         } else if cloudHasData {
             // Check if iCloud holds a newer snapshot with additional records not present locally
@@ -271,6 +268,7 @@ final class ICloudBackupManager {
                 showingNewerBackupPrompt = true
             }
         }
+        return false
     }
 
     /// Called whenever `scenePhase == .active` to pull the latest iCloud KVS state.
@@ -425,6 +423,7 @@ final class ICloudBackupManager {
             let syncQueued = kvStore.synchronize()
 
             let backupDate = Date(timeIntervalSince1970: nowEpoch)
+            self.hasCloudBackup = true
             self.lastBackupDate = backupDate
             self.compressedPayloadBytes = payloadByteCount
             self.cloudFastsCount = compactFasts.count
@@ -475,29 +474,37 @@ final class ICloudBackupManager {
                 success: false,
                 restoredFastsCount: 0,
                 restoredWeightsCount: 0,
-                totalFastsInCloud: 0,
-                totalWeightsInCloud: 0,
-                backupDate: nil,
                 message: msg
             )
         }
 
-        // 1. Restore FastRecord entries with deduplication (matching startDate & endDate within ±60 seconds)
+        // 1. Restore FastRecord entries with O(1) bucketed deduplication (matching startDate & endDate within ±60 seconds)
         let existingFasts = (try? context.fetch(FetchDescriptor<FastRecord>())) ?? []
-        var existingFastSignatures: [(start: TimeInterval, end: TimeInterval)] = existingFasts.map {
-            ($0.startDate.timeIntervalSince1970, ($0.endDate ?? $0.startDate).timeIntervalSince1970)
+        var fastBuckets: [Int: [(start: TimeInterval, end: TimeInterval)]] = [:]
+        fastBuckets.reserveCapacity(existingFasts.count)
+        for fast in existingFasts {
+            let s = fast.startDate.timeIntervalSince1970
+            let e = (fast.endDate ?? fast.startDate).timeIntervalSince1970
+            let bucket = Int((s / 60.0).rounded(.down))
+            fastBuckets[bucket, default: []].append((s, e))
         }
 
         var insertedFasts = 0
         for item in snapshot.fasts {
             let itemStart = item.s
             let itemEnd = item.e ?? item.s
-            let isDuplicate = existingFastSignatures.contains { existing in
-                abs(existing.start - itemStart) <= 60.0 && abs(existing.end - itemEnd) <= 60.0
+            let bucket = Int((itemStart / 60.0).rounded(.down))
+            var isDuplicate = false
+            for b in (bucket - 1)...(bucket + 1) {
+                if let entries = fastBuckets[b],
+                   entries.contains(where: { abs($0.start - itemStart) <= 60.0 && abs($0.end - itemEnd) <= 60.0 }) {
+                    isDuplicate = true
+                    break
+                }
             }
             if isDuplicate { continue }
 
-            existingFastSignatures.append((itemStart, itemEnd))
+            fastBuckets[bucket, default: []].append((itemStart, itemEnd))
             let record = FastRecord(
                 startDate: Date(timeIntervalSince1970: item.s),
                 endDate: item.e.map { Date(timeIntervalSince1970: $0) },
@@ -508,20 +515,31 @@ final class ICloudBackupManager {
             insertedFasts += 1
         }
 
-        // 2. Restore WeightRecord entries with deduplication (matching timestamp within same minute or ±90 seconds)
+        // 2. Restore WeightRecord entries with O(1) bucketed deduplication (matching timestamp within ±90 seconds)
         let existingWeights = (try? context.fetch(FetchDescriptor<WeightRecord>())) ?? []
-        var existingWeightTimes: [TimeInterval] = existingWeights.map { $0.date.timeIntervalSince1970 }
-        var seenWeightMinutes = Set<Int>(existingWeights.map { Int(($0.date.timeIntervalSince1970 / 60.0).rounded()) })
+        var weightBuckets: [Int: [TimeInterval]] = [:]
+        weightBuckets.reserveCapacity(existingWeights.count)
+        for weight in existingWeights {
+            let ts = weight.date.timeIntervalSince1970
+            let bucket = Int((ts / 90.0).rounded(.down))
+            weightBuckets[bucket, default: []].append(ts)
+        }
 
         var insertedWeights = 0
         for item in snapshot.weights {
             guard item.w > 0 else { continue }
-            let minuteKey = Int((item.d / 60.0).rounded())
-            if seenWeightMinutes.contains(minuteKey) { continue }
-            if existingWeightTimes.contains(where: { abs($0 - item.d) <= 90.0 }) { continue }
+            let bucket = Int((item.d / 90.0).rounded(.down))
+            var isDuplicate = false
+            for b in (bucket - 1)...(bucket + 1) {
+                if let entries = weightBuckets[b],
+                   entries.contains(where: { abs($0 - item.d) <= 90.0 }) {
+                    isDuplicate = true
+                    break
+                }
+            }
+            if isDuplicate { continue }
 
-            seenWeightMinutes.insert(minuteKey)
-            existingWeightTimes.append(item.d)
+            weightBuckets[bucket, default: []].append(item.d)
             let record = WeightRecord(
                 date: Date(timeIntervalSince1970: item.d),
                 weightKg: item.w
@@ -564,6 +582,7 @@ final class ICloudBackupManager {
         }
 
         let backupDate = Date(timeIntervalSince1970: snapshot.ts)
+        self.hasCloudBackup = true
         self.lastBackupDate = backupDate
         self.cloudFastsCount = snapshot.fasts.count
         self.cloudWeightsCount = snapshot.weights.count
@@ -584,9 +603,6 @@ final class ICloudBackupManager {
             success: true,
             restoredFastsCount: insertedFasts,
             restoredWeightsCount: insertedWeights,
-            totalFastsInCloud: snapshot.fasts.count,
-            totalWeightsInCloud: snapshot.weights.count,
-            backupDate: backupDate,
             message: summaryMessage
         )
     }
@@ -634,10 +650,15 @@ final class ICloudBackupManager {
         let cloudBytes = Int(kvStore.longLong(forKey: Keys.cloudBytesKey))
         if cloudBytes > 0 {
             compressedPayloadBytes = cloudBytes
+            hasCloudBackup = true
         } else if let data = kvStore.data(forKey: Keys.compressedPayloadKey) {
             compressedPayloadBytes = data.count
+            hasCloudBackup = true
         } else if let raw = kvStore.data(forKey: Keys.rawPayloadKey) {
             compressedPayloadBytes = raw.count
+            hasCloudBackup = true
+        } else {
+            hasCloudBackup = cloudTS > 0
         }
 
         let fastsCount = Int(kvStore.longLong(forKey: Keys.cloudFastsCountKey))

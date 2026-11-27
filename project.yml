@@ -13,8 +13,8 @@ settings:
     SWIFT_VERSION: "5.9"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "0.0.7"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "0.0.8"
+    CURRENT_PROJECT_VERSION: "8"
     CODE_SIGN_IDENTITY: ""
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
@@ -76,10 +76,6 @@ targets:
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
         CODE_SIGN_ENTITLEMENTS: FastDi.entitlements
-        CODE_SIGN_IDENTITY: ""
-        CODE_SIGNING_REQUIRED: "NO"
-        CODE_SIGNING_ALLOWED: "NO"
-        AD_HOC_CODE_SIGNING_ALLOWED: "YES"
       configs:
         Debug:
           ENABLE_PREVIEWS: "YES"
@@ -120,10 +116,6 @@ targets:
         CODE_SIGN_ENTITLEMENTS: FastDiWidgetExtension.entitlements
         SKIP_INSTALL: "YES"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
-        CODE_SIGN_IDENTITY: ""
-        CODE_SIGNING_REQUIRED: "NO"
-        CODE_SIGNING_ALLOWED: "NO"
-        AD_HOC_CODE_SIGNING_ALLOWED: "YES"
       configs:
         Debug:
           ENABLE_PREVIEWS: "YES"

@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 enum AppTab: Hashable {
     case timer
@@ -8,15 +9,35 @@ enum AppTab: Hashable {
     case settings
 }
 
+/// Identifiable wrapper for a lazily exported temporary CSV file URL.
+struct ExportedCSVFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+/// Native iOS share sheet presented lazily on button tap so CSV generation never runs inside SwiftUI `body`.
+struct ActivityShareSheet: UIViewControllerRepresentable {
+    let activityItems: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(TimerManager.self) private var timerManager
     @Environment(ThemeManager.self) private var themeManager
-    @Environment(HealthKitManager.self) private var healthKitManager
     @Environment(ICloudBackupManager.self) private var iCloudBackupManager
 
-    @Query private var fastRecords: [FastRecord]
-    @Query private var weightRecords: [WeightRecord]
+    /// Centralized sorted SwiftData queries shared across all 4 tabs (eliminates redundant SQLite fetches on first tab switch).
+    @Query(sort: [SortDescriptor(\FastRecord.startDate, order: .reverse)])
+    private var fastRecords: [FastRecord]
+
+    @Query(sort: [SortDescriptor(\WeightRecord.date, order: .reverse)])
+    private var weightRecords: [WeightRecord]
 
     @State private var selectedTab: AppTab = .timer
 
@@ -24,7 +45,7 @@ struct ContentView: View {
         @Bindable var bindableICloud = iCloudBackupManager
 
         TabView(selection: $selectedTab) {
-            TimerView()
+            TimerView(weightRecords: weightRecords)
                 .tabItem {
                     Label(
                         "Timer",
@@ -33,19 +54,19 @@ struct ContentView: View {
                 }
                 .tag(AppTab.timer)
 
-            WeightView()
+            WeightView(weightRecords: weightRecords)
                 .tabItem {
                     Label("Weight", systemImage: "scalemass.fill")
                 }
                 .tag(AppTab.weight)
 
-            HistoryView()
+            HistoryView(fastRecords: fastRecords, weightRecords: weightRecords)
                 .tabItem {
                     Label("Fasting", systemImage: "clock.arrow.circlepath")
                 }
                 .tag(AppTab.history)
 
-            SettingsView()
+            SettingsView(fastRecords: fastRecords, weightRecords: weightRecords)
                 .tabItem {
                     Label("Settings", systemImage: "slider.horizontal.3")
                 }
