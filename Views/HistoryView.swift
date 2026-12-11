@@ -10,127 +10,6 @@ enum ConsistencySpan: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
 }
 
-/// Structured peak metabolic phase color coding for Fasting consistency bars, monthly breakdowns, and cards:
-/// - Anabolic (0–4h)
-/// - Catabolic / Glycogen Shift (4–16h)
-/// - Fat Burning (16–24h)
-/// - Ketosis (24–72h)
-/// - Deep Ketosis (72h+)
-enum PeakFastZone: String, CaseIterable, Identifiable {
-    case anabolic = "Anabolic (0–4h)"
-    case catabolic = "Catabolic (4–16h)"
-    case fatBurning = "Fat Burning (16–24h)"
-    case ketosis = "Ketosis (24–72h)"
-    case deepKetosis = "Deep Ketosis (72h+)"
-
-    var id: String { rawValue }
-
-    var badgeText: String {
-        switch self {
-        case .anabolic: return "Anabolic 0–4h"
-        case .catabolic: return "Catabolic 4–16h"
-        case .fatBurning: return "Fat Burning 16–24h"
-        case .ketosis: return "Ketosis 24–72h"
-        case .deepKetosis: return "Deep Ketosis 72h+"
-        }
-    }
-
-    var csvLabel: String {
-        switch self {
-        case .anabolic: return "Anabolic (0-4h)"
-        case .catabolic: return "Catabolic (4-16h)"
-        case .fatBurning: return "Fat Burning (16-24h)"
-        case .ketosis: return "Ketosis (24-72h)"
-        case .deepKetosis: return "Deep Ketosis (72h+)"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .anabolic:
-            return Color(red: 0.22, green: 0.74, blue: 0.97) // Sky Blue (#38BDF8)
-        case .catabolic:
-            return Color(red: 0.96, green: 0.62, blue: 0.04) // Solar Amber (#F59E0B)
-        case .fatBurning:
-            return Color(red: 1.00, green: 0.58, blue: 0.24) // Bright Orange (#FF943D)
-        case .ketosis:
-            return Color(red: 0.98, green: 0.35, blue: 0.43) // Vivid Coral (#FA596E)
-        case .deepKetosis:
-            return Color(red: 0.66, green: 0.33, blue: 0.97) // Neon Violet (#A855F7)
-        }
-    }
-
-    static func from(hours: Double) -> PeakFastZone {
-        switch hours {
-        case ..<4:
-            return .anabolic
-        case 4..<16:
-            return .catabolic
-        case 16..<24:
-            return .fatBurning
-        case 24..<72:
-            return .ketosis
-        default:
-            return .deepKetosis
-        }
-    }
-}
-
-/// Represents a monthly group of completed fasts (sorted newest month first, e.g., "November 2026")
-/// with precomputed aggregate stats and phase counts computed in a single O(M) pass.
-struct MonthlyFastSummaryGroup: Identifiable {
-    let id: String // "yyyy-MM"
-    let title: String // "MMMM yyyy"
-    let records: [FastRecord]
-    let totalHours: Double
-    let longestHours: Double
-    let shortestHours: Double
-    let reached16hCount: Int
-    let zoneCounts: [PeakFastZone: Int]
-
-    init(id: String, title: String, records: [FastRecord]) {
-        self.id = id
-        self.title = title
-        self.records = records
-
-        var sum = 0.0
-        var maxH = 0.0
-        var minH = records.isEmpty ? 0.0 : Double.greatestFiniteMagnitude
-        var count16 = 0
-        var counts: [PeakFastZone: Int] = [:]
-
-        for record in records {
-            let h = record.durationHours
-            sum += h
-            if h > maxH { maxH = h }
-            if h < minH { minH = h }
-            if h >= 16.0 { count16 += 1 }
-            let zone = PeakFastZone.from(hours: h)
-            counts[zone, default: 0] += 1
-        }
-
-        self.totalHours = sum
-        self.longestHours = maxH
-        self.shortestHours = records.isEmpty ? 0.0 : minH
-        self.reached16hCount = count16
-        self.zoneCounts = counts
-    }
-
-    var fastCount: Int {
-        records.count
-    }
-
-    var averageHours: Double {
-        guard !records.isEmpty else { return 0.0 }
-        return totalHours / Double(records.count)
-    }
-
-    var completionRate16hPercent: Int {
-        guard !records.isEmpty else { return 0 }
-        return Int((Double(reached16hCount) / Double(records.count) * 100.0).rounded())
-    }
-}
-
 struct HistoryView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(TimerManager.self) private var timerManager
@@ -1209,7 +1088,7 @@ struct HistoryView: View {
             editingRecord.isCompleted = isCompleted
             editingRecord.targetZone = peakZone.rawValue
             try? modelContext.save()
-            timerManager.updateLastCompletedFastHours(completedFastRecords.first?.durationHours ?? hours)
+            refreshLastCompletedFast()
             iCloudBackupManager.scheduleAutoBackup(context: modelContext)
             triggerHapticAndToast("Updated fast (\(editingRecord.formattedDurationShort))")
         } else {
@@ -1221,7 +1100,7 @@ struct HistoryView: View {
             )
             modelContext.insert(newRecord)
             try? modelContext.save()
-            timerManager.updateLastCompletedFastHours(newRecord.durationHours)
+            refreshLastCompletedFast()
             iCloudBackupManager.scheduleAutoBackup(context: modelContext)
             triggerHapticAndToast("Logged \(newRecord.formattedDurationShort) fast")
         }
@@ -1232,10 +1111,21 @@ struct HistoryView: View {
     private func deleteFastRecord(_ record: FastRecord) {
         modelContext.delete(record)
         try? modelContext.save()
-        let remainingLatest = completedFastRecords.first { $0.id != record.id }?.durationHours
-        timerManager.updateLastCompletedFastHours(remainingLatest)
+        refreshLastCompletedFast()
         iCloudBackupManager.scheduleAutoBackup(context: modelContext)
         triggerHapticAndToast("Deleted fast record")
+    }
+
+    /// Re-derives "last completed fast" from the store itself (the `@Query` snapshot is stale right after a save),
+    /// so backdated manual entries, edits, and deletions never leave a wrong value on the Timer tab / widget.
+    private func refreshLastCompletedFast() {
+        var descriptor = FetchDescriptor<FastRecord>(
+            predicate: #Predicate { $0.endDate != nil },
+            sortBy: [SortDescriptor(\.startDate, order: .reverse)]
+        )
+        descriptor.fetchLimit = 1
+        let latest = (try? modelContext.fetch(descriptor))?.first
+        timerManager.updateLastCompletedFastHours(latest?.durationHours)
     }
 
     private func triggerHapticAndToast(_ text: String) {

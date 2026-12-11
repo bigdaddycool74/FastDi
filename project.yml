@@ -27,11 +27,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: FastingApp.swift
-      - path: ContentView.swift
-      - path: TimerView.swift
-      - path: WeightView.swift
-      - path: HistoryView.swift
-      - path: SettingsView.swift
+      - path: Views
       - path: Models
       - path: Managers
       - path: FastDi/Assets.xcassets

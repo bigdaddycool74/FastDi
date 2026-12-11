@@ -14,9 +14,4 @@ enum AppBuildInfo {
 
     /// ISO-like compact build timestamp.
     static let buildTimestampISO: String = "2026-11-27 18:55 EST"
-
-    /// Combined display string for Settings footer (e.g., "Version 0.0.1 • Built Nov 20, 2026 16:25 EST").
-    static var fullDisplayString: String {
-        "Version \(version) • Built \(buildTimestamp)"
-    }
 }
