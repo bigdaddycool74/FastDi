@@ -119,3 +119,106 @@ jobs:
           path: FastDi.ipa
           if-no-files-found: error
           retention-days: 30
+
+      - name: Stage FlareStore Repo & IPA for Oracle VPS
+        env:
+          REPO_SECRET_PATH: ${{ secrets.REPO_SECRET_PATH }}
+        run: |
+          set -euo pipefail
+
+          CLEAN_SECRET_PATH="$REPO_SECRET_PATH"
+          CLEAN_SECRET_PATH="${CLEAN_SECRET_PATH//\/opt\/flarestore-repo\//}"
+          CLEAN_SECRET_PATH="${CLEAN_SECRET_PATH//opt\/flarestore-repo\//}"
+          CLEAN_SECRET_PATH="$(printf '%s' "$CLEAN_SECRET_PATH" | sed -e 's#^/*##' -e 's#/*$##')"
+          if [ -z "$CLEAN_SECRET_PATH" ]; then
+            echo "::error::REPO_SECRET_PATH secret is empty or invalid after cleaning; cannot determine VPS subfolder."
+            exit 1
+          fi
+          echo "::add-mask::$CLEAN_SECRET_PATH"
+          echo "CLEAN_SECRET_PATH=$CLEAN_SECRET_PATH" >> "$GITHUB_ENV"
+
+          # Read metadata from Info.plist inside the IPA
+          rm -rf ipa-meta && mkdir -p ipa-meta
+          unzip -q -o FastDi.ipa "Payload/FastDi.app/Info.plist" -d ipa-meta || true
+          PLIST="ipa-meta/Payload/FastDi.app/Info.plist"
+          read_key() {
+            /usr/libexec/PlistBuddy -c "Print :$1" "$PLIST" 2>/dev/null || true
+          }
+          BUNDLE_ID=""; SHORT_VER=""; BUILD_VER=""
+          if [ -f "$PLIST" ]; then
+            BUNDLE_ID="$(read_key CFBundleIdentifier)"
+            SHORT_VER="$(read_key CFBundleShortVersionString)"
+            BUILD_VER="$(read_key CFBundleVersion)"
+          fi
+          BUNDLE_ID="${BUNDLE_ID:-com.bigdaddycool74.FastDi}"
+          SHORT_VER="${SHORT_VER:-1.0.0}"
+          BUILD_VER="${BUILD_VER:-1}"
+          # Xcode build-setting placeholders mean the plist was not resolved; use defaults
+          case "$BUNDLE_ID" in *'$('*) BUNDLE_ID="com.bigdaddycool74.FastDi" ;; esac
+          case "$SHORT_VER" in *'$('*) SHORT_VER="1.0.0" ;; esac
+          case "$BUILD_VER" in *'$('*) BUILD_VER="1" ;; esac
+          IPA_SIZE="$(stat -f%z FastDi.ipa)"
+          echo "Bundle ID: $BUNDLE_ID | Version: $SHORT_VER ($BUILD_VER) | Size: $IPA_SIZE bytes"
+
+          # Stage files
+          rm -rf vps-deploy
+          mkdir -p vps-deploy/ipas
+          IPA_NAME="FastDi-${SHORT_VER}.ipa"
+          cp FastDi.ipa "vps-deploy/ipas/$IPA_NAME"
+
+          HAS_ICON=false
+          ICON_SRC="$(find . -path ./build -prune -o -name 'AppIcon.png' -path '*.xcassets/*' -print | head -n 1)"
+          if [ -n "$ICON_SRC" ]; then
+            W="$(sips -g pixelWidth "$ICON_SRC" | awk '/pixelWidth/{print $2}')"
+            H="$(sips -g pixelHeight "$ICON_SRC" | awk '/pixelHeight/{print $2}')"
+            if [ "$W" = "1024" ] && [ "$H" = "1024" ]; then
+              cp "$ICON_SRC" vps-deploy/icon.png
+              HAS_ICON=true
+            else
+              echo "AppIcon.png is ${W}x${H}, not 1024x1024; skipping icon."
+            fi
+          else
+            echo "No AppIcon.png found; skipping icon."
+          fi
+
+          export BASE_URL="https://repo.bigdaddycool74.duckdns.org/${CLEAN_SECRET_PATH}"
+          export BUNDLE_ID SHORT_VER BUILD_VER IPA_SIZE IPA_NAME HAS_ICON
+          python3 - <<'PY'
+          import json, os
+          base = os.environ["BASE_URL"]
+          app = {
+              "name": "FastDi",
+              "bundleIdentifier": os.environ["BUNDLE_ID"],
+              "developerName": "bigdaddycool74",
+              "subtitle": "Intermittent fasting tracker",
+              "localizedDescription": "FastDi - intermittent fasting tracker with widgets and HealthKit.",
+              "version": os.environ["SHORT_VER"],
+              "buildVersion": os.environ["BUILD_VER"],
+              "size": int(os.environ["IPA_SIZE"]),
+              "downloadURL": f"{base}/ipas/{os.environ['IPA_NAME']}",
+          }
+          if os.environ["HAS_ICON"] == "true":
+              app["iconURL"] = f"{base}/icon.png"
+          repo = {
+              "name": "FastDi Repo",
+              "identifier": "com.bigdaddycool74.fastdi.repo",
+              "apps": [app],
+          }
+          with open("vps-deploy/repo.json", "w") as f:
+              json.dump(repo, f, indent=2)
+          PY
+
+          echo "Staged files:"
+          find vps-deploy -type f -exec ls -l {} \;
+
+      - name: Deploy IPA & repo.json to Oracle VPS (FlareStore)
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST || secrets.VPS_HOS }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          passphrase: ${{ secrets.VPS_SSH_PASSPHRASE }}
+          source: "vps-deploy/*"
+          target: "/opt/flarestore-repo/${{ env.CLEAN_SECRET_PATH }}"
+          strip_components: 1
+          overwrite: true
