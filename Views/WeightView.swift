@@ -66,15 +66,6 @@ struct WeightView: View {
         weightRecords.first
     }
 
-    /// Chronologically ascending records filtered to the active chart window in O(k) time.
-    private var filteredChartRecords: [WeightRecord] {
-        guard let days = selectedPeriod.lookbackDays else {
-            return Array(weightRecords.reversed())
-        }
-        let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date.now) ?? .distantPast
-        return Array(weightRecords.prefix(while: { $0.date >= cutoff }).reversed())
-    }
-
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
@@ -125,79 +116,97 @@ struct WeightView: View {
         let currentDisplay = latestRecord.map {
             String(format: "%.1f", $0.weight(in: unit))
         } ?? String(format: "%.1f", unit.fromKilograms(themeManager.goalWeightKg))
+        let deltaSummary = WeightTrendAnalytics.deltaSummary(
+            recordsNewestFirst: weightRecords,
+            unit: unit
+        )
 
-        return HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text("CURRENT WEIGHT")
-                        .font(.system(size: 11, weight: .bold))
-                        .tracking(0.7)
-                        .foregroundStyle(themeManager.secondaryTextColor)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("CURRENT WEIGHT")
+                            .font(.system(size: 11, weight: .bold))
+                            .tracking(0.7)
+                            .foregroundStyle(themeManager.secondaryTextColor)
 
-                    if healthKitManager.isAuthorizedOrConnected {
-                        Image(systemName: "heart.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.pink)
+                        if healthKitManager.isAuthorizedOrConnected {
+                            Image(systemName: "heart.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.pink)
+                        } else {
+                            Image(systemName: "checkmark.shield.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(themeManager.accentColor)
+                        }
+                    }
+
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(currentDisplay)
+                            .font(.system(size: 38, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(themeManager.primaryTextColor)
+
+                        Text(unit.rawValue)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+
+                    if let latestRecord {
+                        Text("Last logged \(latestRecord.date.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
                     } else {
-                        Image(systemName: "checkmark.shield.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(themeManager.accentColor)
+                        Text("No entries recorded yet")
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
                     }
                 }
 
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(currentDisplay)
-                        .font(.system(size: 38, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(themeManager.primaryTextColor)
+                Spacer()
 
-                    Text(unit.rawValue)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(themeManager.secondaryTextColor)
+                Button {
+                    prepareLogWeightWheelState()
+                    showingLogWeightSheet = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 15, weight: .bold))
+                        Text("Log Weight")
+                            .font(.system(size: 15, weight: .bold))
+                    }
+                    .foregroundStyle(Color.black)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .background(
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        themeManager.accentColor,
+                                        themeManager.secondaryAccentColor
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                    )
                 }
-
-                if let latestRecord {
-                    Text("Last logged \(latestRecord.date.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption)
-                        .foregroundStyle(themeManager.secondaryTextColor)
-                } else {
-                    Text("No entries recorded yet")
-                        .font(.caption)
-                        .foregroundStyle(themeManager.secondaryTextColor)
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Log Weight")
             }
 
-            Spacer()
+            if deltaSummary.entryCount >= 1 {
+                Divider()
+                    .overlay(themeManager.borderColor)
 
-            Button {
-                prepareLogWeightWheelState()
-                showingLogWeightSheet = true
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .bold))
-                    Text("Log Weight")
-                        .font(.system(size: 15, weight: .bold))
-                }
-                .foregroundStyle(Color.black)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .background(
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    themeManager.accentColor,
-                                    themeManager.secondaryAccentColor
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
+                WeightDeltaStripView(
+                    summary: deltaSummary,
+                    currentWeightKg: latestRecord?.weightKg,
+                    goalWeightKg: themeManager.goalWeightKg,
+                    unit: unit
                 )
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Log Weight")
         }
         .padding(20)
         .background(
@@ -240,8 +249,8 @@ struct WeightView: View {
         }()
 
         let progressPercent = Int((progressFraction * 100.0).rounded())
-        let weeklyRate = calculate30DayWeeklyRate(in: unit)
-        let estimatedGoalText = calculateEstimatedTimeToGoal(
+        let weeklyRate = WeightTrendAnalytics.thirtyDayWeeklyRate(recordsNewestFirst: weightRecords, in: unit)
+        let estimatedGoalText = WeightTrendAnalytics.estimatedTimeToGoal(
             currentVal: currentVal,
             goalVal: goalVal,
             weeklyRate: weeklyRate
@@ -584,9 +593,9 @@ struct WeightView: View {
     private var recentWeightsSnapshotSection: some View {
         let unit = themeManager.weightUnit
         let latestVal = latestRecord?.weight(in: unit)
-        let sevenDayVal = historicalWeight(daysAgo: 7, in: unit)
-        let fourteenDayVal = historicalWeight(daysAgo: 14, in: unit)
-        let thirtyDayVal = historicalWeight(daysAgo: 30, in: unit)
+        let sevenDayVal = WeightTrendAnalytics.historicalWeight(recordsNewestFirst: weightRecords, daysAgo: 7, in: unit)
+        let fourteenDayVal = WeightTrendAnalytics.historicalWeight(recordsNewestFirst: weightRecords, daysAgo: 14, in: unit)
+        let thirtyDayVal = WeightTrendAnalytics.historicalWeight(recordsNewestFirst: weightRecords, daysAgo: 30, in: unit)
 
         return VStack(alignment: .leading, spacing: 12) {
             Text("Recent Weights Snapshot")
@@ -662,8 +671,7 @@ struct WeightView: View {
             }
 
             if let delta {
-                let sign = delta > 0 ? "+" : ""
-                Text(String(format: "%@%.1f %@ since", sign, delta, unit.rawValue))
+                Text("\(WeightTrendAnalytics.formatSignedDelta(delta, unit: unit)) since")
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(delta <= 0 ? themeManager.accentColor : themeManager.secondaryTextColor)
@@ -693,16 +701,28 @@ struct WeightView: View {
     private var interactiveTrendChartCard: some View {
         let unit = themeManager.weightUnit
         let goalValue = unit.fromKilograms(themeManager.goalWeightKg)
-        let records = filteredChartRecords
-        let yDomain = goalAnchoredYDomain(for: records, goalValue: goalValue, unit: unit)
+        let chartPoints = WeightTrendAnalytics.rollingAverageSeries(
+            recordsNewestFirst: weightRecords,
+            windowDays: 7,
+            periodLookbackDays: selectedPeriod.lookbackDays,
+            unit: unit
+        )
+        let showRollingAverage = chartPoints.count >= 2
+            && chartPoints.contains(where: { $0.windowSampleCount >= 2 })
+        let latestRollingAvg = showRollingAverage ? chartPoints.last?.rollingAverage : nil
+        let yDomain = WeightTrendAnalytics.goalAnchoredYDomain(
+            for: chartPoints,
+            goalValue: goalValue,
+            unit: unit
+        )
 
         return VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("Weight Progression")
                         .font(.headline)
                         .foregroundStyle(themeManager.primaryTextColor)
-                    Text("\(records.count) entries in \(selectedPeriod.rawValue) window")
+                    Text("\(chartPoints.count) entries in \(selectedPeriod.rawValue) window")
                         .font(.caption)
                         .foregroundStyle(themeManager.secondaryTextColor)
                 }
@@ -736,7 +756,38 @@ struct WeightView: View {
                 }
             }
 
-            if records.isEmpty {
+            if showRollingAverage {
+                HStack(spacing: 14) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(themeManager.accentColor)
+                            .frame(width: 7, height: 7)
+                        Text("Weigh-ins")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                    }
+
+                    HStack(spacing: 5) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.68))
+                            .frame(width: 14, height: 1.75)
+                        if let latestRollingAvg {
+                            Text(String(format: "7D Avg (%.1f %@)", latestRollingAvg, unit.rawValue))
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.white.opacity(0.75))
+                        } else {
+                            Text("7D Avg")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(Color.white.opacity(0.75))
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+                }
+            }
+
+            if chartPoints.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "chart.xyaxis.line")
                         .font(.largeTitle)
@@ -767,19 +818,17 @@ struct WeightView: View {
                                 )
                         }
 
-                    ForEach(records) { record in
-                        let yVal = record.weight(in: unit)
-
+                    ForEach(chartPoints) { point in
                         AreaMark(
-                            x: .value("Date", record.date),
+                            x: .value("Date", point.date),
                             yStart: .value("Baseline", yDomain.lowerBound),
-                            yEnd: .value("Weight", yVal)
+                            yEnd: .value("Weight", point.rawWeight)
                         )
                         .interpolationMethod(.catmullRom)
                         .foregroundStyle(
                             LinearGradient(
                                 colors: [
-                                    themeManager.accentColor.opacity(0.30),
+                                    themeManager.accentColor.opacity(0.28),
                                     themeManager.accentColor.opacity(0.0)
                                 ],
                                 startPoint: .top,
@@ -788,20 +837,34 @@ struct WeightView: View {
                         )
 
                         LineMark(
-                            x: .value("Date", record.date),
-                            y: .value("Weight", yVal)
+                            x: .value("Date", point.date),
+                            y: .value("Weight", point.rawWeight),
+                            series: .value("Series", "Weight")
                         )
                         .interpolationMethod(.catmullRom)
                         .lineStyle(StrokeStyle(lineWidth: 2.75, lineCap: .round))
                         .foregroundStyle(themeManager.accentColor)
 
-                        if records.count <= 45 {
+                        if chartPoints.count <= 45 {
                             PointMark(
-                                x: .value("Date", record.date),
-                                y: .value("Weight", yVal)
+                                x: .value("Date", point.date),
+                                y: .value("Weight", point.rawWeight)
                             )
                             .foregroundStyle(themeManager.primaryTextColor)
                             .symbolSize(32)
+                        }
+                    }
+
+                    if showRollingAverage {
+                        ForEach(chartPoints) { point in
+                            LineMark(
+                                x: .value("Date", point.date),
+                                y: .value("7D Avg", point.rollingAverage),
+                                series: .value("Series", "7D Avg")
+                            )
+                            .interpolationMethod(.catmullRom)
+                            .lineStyle(StrokeStyle(lineWidth: 1.75, lineCap: .round, dash: [4, 4]))
+                            .foregroundStyle(Color.white.opacity(0.68))
                         }
                     }
                 }
@@ -818,27 +881,6 @@ struct WeightView: View {
                         .strokeBorder(themeManager.borderColor, lineWidth: 1)
                 )
         )
-    }
-
-    /// Dynamically anchors the Y-axis around `goalValue` and `minLogged ... maxLogged`
-    /// (`min(goalWeight - 2, minLogged - 1)` to `max(goalWeight + 1, maxLogged + 1)` in kg, or equivalent in lbs)
-    /// so the Y-axis never starts at 0 and the goal line is always visible.
-    private func goalAnchoredYDomain(
-        for records: [WeightRecord],
-        goalValue: Double,
-        unit: WeightUnit
-    ) -> ClosedRange<Double> {
-        let values = records.map { $0.weight(in: unit) }
-        let minLogged = values.min() ?? goalValue
-        let maxLogged = values.max() ?? goalValue
-
-        let goalPad = unit == .kg ? 2.0 : 4.4
-        let dataPad = unit == .kg ? 1.0 : 2.2
-
-        let lower = max(1.0, min(goalValue - goalPad, minLogged - dataPad).rounded(.down))
-        let rawUpper = max(goalValue + dataPad, maxLogged + dataPad).rounded(.up)
-        let upper = max(lower + (unit == .kg ? 3.0 : 6.0), rawUpper)
-        return lower...upper
     }
 
     // MARK: - 5. Compact Recent Weights Preview (5 Most Recent) + "Full History" Button
@@ -1306,82 +1348,6 @@ struct WeightView: View {
                 }
             }
         }
-    }
-
-    /// Finds the weight logged closest to `daysAgo` (within a ±4.5 day tolerance window) with early exit on descending array.
-    private func historicalWeight(daysAgo: Int, in unit: WeightUnit) -> Double? {
-        guard !weightRecords.isEmpty else { return nil }
-        let targetDate = Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date.now) ?? .now
-        let toleranceSeconds: TimeInterval = 4.5 * 86_400
-        let targetTime = targetDate.timeIntervalSince1970
-        let minAllowedTime = targetTime - toleranceSeconds
-
-        var bestRecord: WeightRecord?
-        var bestDistance = TimeInterval.greatestFiniteMagnitude
-
-        for record in weightRecords {
-            let ts = record.date.timeIntervalSince1970
-            if ts < minAllowedTime {
-                break
-            }
-            let dist = abs(ts - targetTime)
-            if dist <= toleranceSeconds && dist < bestDistance {
-                bestDistance = dist
-                bestRecord = record
-            }
-        }
-        return bestRecord?.weight(in: unit)
-    }
-
-    /// Computes average weekly weight change over the last 30 days (`(newest - oldestIn30d) / weeks`) in O(k) time.
-    private func calculate30DayWeeklyRate(in unit: WeightUnit) -> Double? {
-        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date.now) ?? .distantPast
-        let last30Desc = weightRecords.prefix(while: { $0.date >= cutoff })
-        guard last30Desc.count >= 2,
-              let newest = last30Desc.first,
-              let oldest = last30Desc.last else {
-            return nil
-        }
-        let elapsedDays = max(1.0, newest.date.timeIntervalSince(oldest.date) / 86_400.0)
-        let delta = newest.weight(in: unit) - oldest.weight(in: unit)
-        return (delta / elapsedDays) * 7.0
-    }
-
-    /// Estimates remaining weeks and target arrival date based on the 30-day velocity.
-    private func calculateEstimatedTimeToGoal(
-        currentVal: Double,
-        goalVal: Double,
-        weeklyRate: Double?
-    ) -> String {
-        let diff = goalVal - currentVal
-        if abs(diff) < 0.1 {
-            return "At goal weight!"
-        }
-        guard let weeklyRate, abs(weeklyRate) >= 0.05 else {
-            return "Log more entries"
-        }
-        let movingTowardGoal = (diff < 0 && weeklyRate < 0) || (diff > 0 && weeklyRate > 0)
-        guard movingTowardGoal else {
-            return "Trend away from goal"
-        }
-
-        let weeksRemaining = abs(diff / weeklyRate)
-        if weeksRemaining < 1.0 {
-            return "< 1 week remaining"
-        } else if weeksRemaining > 104 {
-            return "~2+ years remaining"
-        }
-
-        let roundedWeeks = Int(weeksRemaining.rounded())
-        if let projectedDate = Calendar.current.date(
-            byAdding: .day,
-            value: Int((weeksRemaining * 7.0).rounded()),
-            to: Date.now
-        ) {
-            let formattedDate = projectedDate.formatted(.dateTime.month(.abbreviated).day())
-            return "~\(roundedWeeks)w (Est. \(formattedDate))"
-        }
-        return "~\(roundedWeeks) weeks remaining"
     }
 }
 

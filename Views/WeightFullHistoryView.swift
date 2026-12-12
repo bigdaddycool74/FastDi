@@ -1,7 +1,5 @@
-import Charts
 import SwiftData
 import SwiftUI
-import UIKit
 
 struct WeightFullHistoryView: View {
     @Environment(\.dismiss) private var dismiss
