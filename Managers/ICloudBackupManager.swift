@@ -14,6 +14,16 @@ struct CompactFastBackupItem: Codable, Equatable {
     let c: Int
     /// Target zone / preset label.
     let z: String?
+    /// Optional user note (backward-compatible; absent in earlier backup payloads).
+    let n: String?
+
+    init(s: TimeInterval, e: TimeInterval?, c: Int, z: String?, n: String? = nil) {
+        self.s = s
+        self.e = e
+        self.c = c
+        self.z = z
+        self.n = n
+    }
 }
 
 /// Compact representation of a `WeightRecord` using short JSON keys.
@@ -368,7 +378,8 @@ final class ICloudBackupManager {
                     s: record.startDate.timeIntervalSince1970.rounded(),
                     e: record.endDate?.timeIntervalSince1970.rounded(),
                     c: record.isCompleted ? 1 : 0,
-                    z: record.targetZone
+                    z: record.targetZone,
+                    n: record.note
                 )
             }
 
@@ -522,7 +533,8 @@ final class ICloudBackupManager {
                 startDate: Date(timeIntervalSince1970: item.s),
                 endDate: item.e.map { Date(timeIntervalSince1970: $0) },
                 isCompleted: item.c != 0,
-                targetZone: item.z
+                targetZone: item.z,
+                note: item.n
             )
             context.insert(record)
             insertedFasts += 1

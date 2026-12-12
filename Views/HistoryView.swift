@@ -33,6 +33,7 @@ struct HistoryView: View {
     @State private var editingRecord: FastRecord?
     @State private var draftStartDate: Date = Date.now.addingTimeInterval(-18 * 3600)
     @State private var draftEndDate: Date = .now
+    @State private var draftNote: String = ""
 
     // Lazy on-demand CSV Share Sheet state
     @State private var exportedCSVFile: ExportedCSVFile?
@@ -728,6 +729,28 @@ struct HistoryView: View {
                     }
                 }
 
+                // Optional Fast Note
+                if let note = record.note, !note.isEmpty {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "note.text")
+                            .font(.caption2)
+                            .foregroundStyle(themeManager.accentColor.opacity(0.85))
+                            .padding(.top, 2)
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(themeManager.secondarySurfaceColor.opacity(0.75))
+                    )
+                }
+
                 // Bottom Row: Start → End Timestamps & Edit/Delete Action
                 HStack {
                     Text(
@@ -893,6 +916,36 @@ struct HistoryView: View {
                         .clipped()
                         .frame(maxWidth: .infinity)
                     }
+
+                    Divider()
+                        .overlay(themeManager.borderColor)
+
+                    // Optional Note Field
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("NOTE (OPTIONAL)")
+                            .font(.system(size: 11, weight: .bold))
+                            .tracking(0.6)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+
+                        TextField(
+                            "Add a note about this fast...",
+                            text: $draftNote,
+                            axis: .vertical
+                        )
+                        .lineLimit(1...3)
+                        .font(.subheadline)
+                        .foregroundStyle(themeManager.primaryTextColor)
+                        .padding(12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(themeManager.secondarySurfaceColor)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                                )
+                        )
+                    }
+                    .padding(.horizontal, 20)
 
                     if let editingRecord {
                         Button(role: .destructive) {
@@ -1066,6 +1119,7 @@ struct HistoryView: View {
         editingRecord = nil
         draftEndDate = .now
         draftStartDate = Date.now.addingTimeInterval(-18 * 3600)
+        draftNote = ""
         showingFastEditorSheet = true
     }
 
@@ -1073,6 +1127,7 @@ struct HistoryView: View {
         editingRecord = record
         draftStartDate = record.startDate
         draftEndDate = record.endDate ?? .now
+        draftNote = record.note ?? ""
         showingFastEditorSheet = true
     }
 
@@ -1081,12 +1136,15 @@ struct HistoryView: View {
         let hours = draftEndDate.timeIntervalSince(draftStartDate) / 3600.0
         let peakZone = PeakFastZone.from(hours: hours)
         let isCompleted = hours >= 12.0
+        let trimmedNote = draftNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedNote = trimmedNote.isEmpty ? nil : trimmedNote
 
         if let editingRecord {
             editingRecord.startDate = draftStartDate
             editingRecord.endDate = draftEndDate
             editingRecord.isCompleted = isCompleted
             editingRecord.targetZone = peakZone.rawValue
+            editingRecord.note = resolvedNote
             try? modelContext.save()
             refreshLastCompletedFast()
             iCloudBackupManager.scheduleAutoBackup(context: modelContext)
@@ -1096,7 +1154,8 @@ struct HistoryView: View {
                 startDate: draftStartDate,
                 endDate: draftEndDate,
                 isCompleted: isCompleted,
-                targetZone: peakZone.rawValue
+                targetZone: peakZone.rawValue,
+                note: resolvedNote
             )
             modelContext.insert(newRecord)
             try? modelContext.save()

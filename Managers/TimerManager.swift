@@ -2,172 +2,6 @@ import Foundation
 import Observation
 import SwiftData
 
-/// Structured 5-tier metabolic phases displayed on the primary timer screen:
-/// - 0–4h: Anabolic
-/// - 4–16h: Catabolic / Glycogen Shift
-/// - 16–24h: Fat Burning
-/// - 24–72h: Ketosis
-/// - 72h+: Deep Ketosis
-enum MetabolicZoneStage: String, CaseIterable, Identifiable {
-    case anabolicDigestion = "Anabolic"
-    case catabolicGlycogen = "Catabolic / Glycogen Shift"
-    case fatBurning = "Fat Burning"
-    case ketosis = "Ketosis"
-    case deepKetosis = "Deep Ketosis"
-
-    var id: String { rawValue }
-
-    var shortTitle: String {
-        switch self {
-        case .anabolicDigestion: return "Anabolic"
-        case .catabolicGlycogen: return "Catabolic"
-        case .fatBurning: return "Fat Burning"
-        case .ketosis: return "Ketosis"
-        case .deepKetosis: return "Deep Ketosis"
-        }
-    }
-
-    var hourRangeLabel: String {
-        switch self {
-        case .anabolicDigestion: return "0–4h"
-        case .catabolicGlycogen: return "4–16h"
-        case .fatBurning: return "16–24h"
-        case .ketosis: return "24–72h"
-        case .deepKetosis: return "72h+"
-        }
-    }
-
-    var minimumHours: Double {
-        switch self {
-        case .anabolicDigestion: return 0
-        case .catabolicGlycogen: return 4
-        case .fatBurning: return 16
-        case .ketosis: return 24
-        case .deepKetosis: return 72
-        }
-    }
-
-    var systemIcon: String {
-        switch self {
-        case .anabolicDigestion: return "fork.knife"
-        case .catabolicGlycogen: return "bolt.fill"
-        case .fatBurning: return "flame.fill"
-        case .ketosis: return "sparkles"
-        case .deepKetosis: return "brain.head.profile"
-        }
-    }
-
-    static func stage(forElapsedHours hours: Double) -> MetabolicZoneStage {
-        switch hours {
-        case ..<4:
-            return .anabolicDigestion
-        case 4..<16:
-            return .catabolicGlycogen
-        case 16..<24:
-            return .fatBurning
-        case 24..<72:
-            return .ketosis
-        default:
-            return .deepKetosis
-        }
-    }
-}
-
-/// Represents a phase or biological milestone icon positioned along the circular timer progress ring.
-struct RingPhaseMilestone: Identifiable, Equatable {
-    let id: String
-    let title: String
-    let hourRangeLabel: String
-    let thresholdHours: Double
-    /// Normalized position (`0.0 ... 1.0`) along the open-top horseshoe ring arc.
-    let ringFraction: Double
-    let systemIcon: String
-    let isAutophagyMilestone: Bool
-
-    static let allMilestones: [RingPhaseMilestone] = [
-        RingPhaseMilestone(
-            id: "anabolic",
-            title: "Anabolic Phase",
-            hourRangeLabel: "0–4h",
-            thresholdHours: 0,
-            ringFraction: 0.02,
-            systemIcon: "fork.knife",
-            isAutophagyMilestone: false
-        ),
-        RingPhaseMilestone(
-            id: "catabolic",
-            title: "Catabolic / Glycogen Shift",
-            hourRangeLabel: "4–16h",
-            thresholdHours: 4,
-            ringFraction: 0.22,
-            systemIcon: "bolt.fill",
-            isAutophagyMilestone: false
-        ),
-        RingPhaseMilestone(
-            id: "fatBurning",
-            title: "Fat Burning",
-            hourRangeLabel: "16–24h",
-            thresholdHours: 16,
-            ringFraction: 0.46,
-            systemIcon: "flame.fill",
-            isAutophagyMilestone: false
-        ),
-        RingPhaseMilestone(
-            id: "autophagy",
-            title: "Autophagy Milestone",
-            hourRangeLabel: "~16h–24h+",
-            thresholdHours: 18,
-            ringFraction: 0.62,
-            systemIcon: "arrow.3.trianglepath",
-            isAutophagyMilestone: true
-        ),
-        RingPhaseMilestone(
-            id: "ketosis",
-            title: "Ketosis",
-            hourRangeLabel: "24–72h",
-            thresholdHours: 24,
-            ringFraction: 0.78,
-            systemIcon: "sparkles",
-            isAutophagyMilestone: false
-        ),
-        RingPhaseMilestone(
-            id: "deepKetosis",
-            title: "Deep Ketosis",
-            hourRangeLabel: "72h+",
-            thresholdHours: 72,
-            ringFraction: 0.96,
-            systemIcon: "brain.head.profile",
-            isAutophagyMilestone: false
-        )
-    ]
-
-    /// Computes normalized ring progress (`0.0 ... 1.0`) piecewise-linearly across the milestone thresholds
-    /// so the glowing progress arc physically reaches each icon on the ring at its exact hour mark.
-    static func ringProgress(forElapsedHours hours: Double) -> Double {
-        guard hours > 0 else { return 0.0 }
-        let anchors: [(hour: Double, fraction: Double)] = [
-            (0.0, 0.02),
-            (4.0, 0.22),
-            (16.0, 0.46),
-            (18.0, 0.62),
-            (24.0, 0.78),
-            (72.0, 0.96),
-            (96.0, 1.00)
-        ]
-
-        for idx in 0..<(anchors.count - 1) {
-            let start = anchors[idx]
-            let end = anchors[idx + 1]
-            if hours <= end.hour {
-                let spanHours = max(0.001, end.hour - start.hour)
-                let localProgress = (hours - start.hour) / spanHours
-                return start.fraction + localProgress * (end.fraction - start.fraction)
-            }
-        }
-        return 1.0
-    }
-}
-
 @Observable
 final class TimerManager {
     private enum StorageKeys {
@@ -327,6 +161,45 @@ final class TimerManager {
         MetabolicZoneStage.stage(forElapsedHours: elapsedHours)
     }
 
+    /// Next upcoming metabolic stage during an active fast, or `nil` when idle or already in Deep Ketosis (`72h+`).
+    var nextMetabolicStage: MetabolicZoneStage? {
+        guard isFasting else { return nil }
+        return activeMetabolicStage.nextStage
+    }
+
+    /// Estimated timestamp when the next metabolic stage will begin, derived from `activeFastStartDate`.
+    var nextStageEntryDate: Date? {
+        guard let startDate = activeFastStartDate,
+              let nextStage = nextMetabolicStage else {
+            return nil
+        }
+        return nextStage.estimatedEntryDate(from: startDate)
+    }
+
+    /// Remaining seconds until the next metabolic stage begins, or `nil` when idle or in Deep Ketosis.
+    var timeUntilNextStage: TimeInterval? {
+        guard let entryDate = nextStageEntryDate else { return nil }
+        return max(0, entryDate.timeIntervalSince(now))
+    }
+
+    /// Remaining seconds until the configured fixed goal is reached (`0` once reached, `nil` in Flexi mode or when idle).
+    var goalRemainingTime: TimeInterval? {
+        guard let projected = projectedEndDate else { return nil }
+        return max(0, projected.timeIntervalSince(now))
+    }
+
+    /// True when a fixed hour goal is active and elapsed time has reached or exceeded it.
+    var hasReachedGoal: Bool {
+        guard isFasting, let targetFastHours, targetFastHours > 0 else { return false }
+        return elapsedHours >= targetFastHours
+    }
+
+    /// Estimated timestamp for any hour offset from the active fast's start date.
+    func estimatedDate(forHours hours: Double) -> Date? {
+        guard let startDate = activeFastStartDate else { return nil }
+        return startDate.addingTimeInterval(hours * 3600.0)
+    }
+
     /// Whether the user has entered the Autophagy milestone window (~16h+).
     var hasReachedAutophagyMilestone: Bool {
         isFasting && elapsedHours >= 16.0
@@ -344,8 +217,9 @@ final class TimerManager {
         if let preset {
             applyPreset(preset)
         }
-        now = .now
-        activeFastStartDate = startDate
+        let currentNow = Date.now
+        now = currentNow
+        activeFastStartDate = min(startDate, currentNow)
         startHeartbeat()
         syncWidgetSharedState()
     }
@@ -366,26 +240,40 @@ final class TimerManager {
         syncWidgetSharedState()
     }
 
+    /// Applies a custom fasting hour goal (clamped to `1...168` hours) without disturbing an active fast's start date.
+    func setCustomTargetHours(_ hours: Double) {
+        let clampedHours = min(168.0, max(1.0, hours.rounded()))
+        if let matchingPreset = FastingPreset.presets.first(where: { Int($0.fastingHours) == Int(clampedHours) }) {
+            applyPreset(matchingPreset)
+            return
+        }
+        selectedPresetId = "\(Int(clampedHours))h"
+        targetFastHours = clampedHours
+        targetFastZone = FastingZone.zone(forElapsedHours: clampedHours).rawValue
+        syncWidgetSharedState()
+    }
+
     /// Adjusts the start date of an active fast (e.g., if the user started fasting earlier).
     func updateActiveStartDate(_ newDate: Date) {
         guard isFasting else { return }
-        activeFastStartDate = min(newDate, Date.now)
-        now = .now
+        let currentNow = Date.now
+        activeFastStartDate = min(newDate, currentNow)
+        now = currentNow
         syncWidgetSharedState()
     }
 
     /// Ends the current fast, saves a `FastRecord` into SwiftData, and clears persisted active timer state.
     @discardableResult
-    func stopFast(in context: ModelContext, endDate: Date = .now) -> FastRecord? {
+    func stopFast(in context: ModelContext, endDate: Date = .now, note: String? = nil) -> FastRecord? {
         guard let startDate = activeFastStartDate else { return nil }
-        let finalEndDate = max(startDate, endDate)
+        let finalEndDate = max(startDate, min(endDate, Date.now))
         let elapsedHoursAtEnd = finalEndDate.timeIntervalSince(startDate) / 3600.0
 
         let completed: Bool
         if let targetFastHours {
             completed = elapsedHoursAtEnd >= targetFastHours
         } else {
-            // In Flexi mode, reaching the 16h Fat Burning threshold (or 12h+ fast) counts as a completed fast
+            // In Flexi mode, reaching 12h+ counts as a completed fast
             completed = elapsedHoursAtEnd >= 12.0
         }
 
@@ -394,7 +282,8 @@ final class TimerManager {
             startDate: startDate,
             endDate: finalEndDate,
             isCompleted: completed,
-            targetZone: isFlexiMode ? "Flexi • \(achievedStage.shortTitle)" : targetFastZone
+            targetZone: isFlexiMode ? "Flexi • \(achievedStage.shortTitle)" : targetFastZone,
+            note: note
         )
         context.insert(record)
         try? context.save()
@@ -497,5 +386,61 @@ final class TimerManager {
         let minutes = (totalSeconds % 3600) / 60
         let seconds = totalSeconds % 60
         return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
+    }
+
+    /// Compact human-readable duration (`Xh Ym`, `Ym`, or `<1m`).
+    static func formatCompactDuration(_ interval: TimeInterval) -> String {
+        let totalMinutes = max(0, Int((interval / 60.0).rounded(.down)))
+        if totalMinutes == 0 {
+            return "<1m"
+        }
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        if hours == 0 {
+            return "\(minutes)m"
+        }
+        if minutes == 0 {
+            return "\(hours)h"
+        }
+        return "\(hours)h \(minutes)m"
+    }
+
+    private static let timeOnlyFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "h:mm a"
+        return df
+    }()
+
+    private static let weekdayTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "EEE, h:mm a"
+        return df
+    }()
+
+    private static let monthDayTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MMM d, h:mm a"
+        return df
+    }()
+
+    /// Formats a past or estimated future timestamp concisely relative to `reference` (e.g. `"Today, 8:30 PM"`, `"Tomorrow, 6:00 AM"`, `"Thu, 2:00 PM"`).
+    static func formatEstimatedTimestamp(_ date: Date, relativeTo reference: Date = .now) -> String {
+        let calendar = Calendar.current
+        if calendar.isDate(date, inSameDayAs: reference) {
+            return "Today, \(timeOnlyFormatter.string(from: date))"
+        }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: reference),
+           calendar.isDate(date, inSameDayAs: tomorrow) {
+            return "Tomorrow, \(timeOnlyFormatter.string(from: date))"
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: reference),
+           calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday, \(timeOnlyFormatter.string(from: date))"
+        }
+        let dayDiff = abs(date.timeIntervalSince(reference)) / 86_400.0
+        if dayDiff < 6.0 {
+            return weekdayTimeFormatter.string(from: date)
+        }
+        return monthDayTimeFormatter.string(from: date)
     }
 }

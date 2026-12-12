@@ -81,6 +81,13 @@ struct ContentView: View {
                 themeManager: themeManager
             )
         }
+        .onChange(of: timerManager.targetFastHours) { _, _ in
+            iCloudBackupManager.scheduleAutoBackup(
+                context: modelContext,
+                timerManager: timerManager,
+                themeManager: themeManager
+            )
+        }
         .onChange(of: themeManager.goalWeightKg) { _, _ in
             iCloudBackupManager.scheduleAutoBackup(
                 context: modelContext,

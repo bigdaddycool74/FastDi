@@ -73,19 +73,23 @@ final class FastRecord {
     var endDate: Date?
     var isCompleted: Bool
     var targetZone: String?
+    var note: String?
 
     init(
         id: UUID = UUID(),
         startDate: Date = .now,
         endDate: Date? = nil,
         isCompleted: Bool = false,
-        targetZone: String? = FastingZone.fatBurning.rawValue
+        targetZone: String? = FastingZone.fatBurning.rawValue,
+        note: String? = nil
     ) {
         self.id = id
         self.startDate = startDate
         self.endDate = endDate
         self.isCompleted = isCompleted
         self.targetZone = targetZone
+        let trimmedNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.note = (trimmedNote?.isEmpty == false) ? trimmedNote : nil
     }
 
     /// Total elapsed seconds from `startDate` to `endDate` (or `Date.now` if still active).
