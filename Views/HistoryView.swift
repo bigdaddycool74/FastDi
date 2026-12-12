@@ -48,6 +48,10 @@ struct HistoryView: View {
 
     var body: some View {
         let completed = completedFastRecords
+        let summary = FastingHistoryAnalytics.summarize(
+            records: completed,
+            activeFastStartDate: timerManager.activeFastStartDate
+        )
         let groups = buildMonthlyGroups(from: completed)
 
         ZStack(alignment: .top) {
@@ -57,7 +61,7 @@ struct HistoryView: View {
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 20) {
                     topHeaderBar
-                    statsOverviewRow(completed: completed)
+                    FastingStatsOverviewCard(summary: summary)
                     fastingConsistencyCard(completed: completed)
                     monthlySummaryCardsSection(groups: groups)
                 }
@@ -161,71 +165,6 @@ struct HistoryView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Log past fast")
         }
-    }
-
-    // MARK: - High-Level All-Time Metric Summary Cards
-
-    private func statsOverviewRow(completed: [FastRecord]) -> some View {
-        let count = completed.count
-        var totalHours = 0.0
-        var longestHours = 0.0
-        for record in completed {
-            let h = record.durationHours
-            totalHours += h
-            if h > longestHours { longestHours = h }
-        }
-        let avgHours = count > 0 ? (totalHours / Double(count)) : 0.0
-
-        return HStack(spacing: 10) {
-            metricSummaryTile(
-                label: "COMPLETED",
-                value: "\(count)",
-                subtitle: "Total fasts"
-            )
-
-            metricSummaryTile(
-                label: "AVERAGE",
-                value: String(format: "%.1fh", avgHours),
-                subtitle: "Mean duration"
-            )
-
-            metricSummaryTile(
-                label: "LONGEST",
-                value: String(format: "%.1fh", longestHours),
-                subtitle: "Personal best"
-            )
-        }
-    }
-
-    private func metricSummaryTile(label: String, value: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .font(.system(size: 10, weight: .bold))
-                .tracking(0.6)
-                .foregroundStyle(themeManager.secondaryTextColor)
-
-            Text(value)
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(themeManager.primaryTextColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-
-            Text(subtitle)
-                .font(.caption2)
-                .foregroundStyle(themeManager.secondaryTextColor)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(themeManager.cardBackgroundColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
-                )
-        )
     }
 
     // MARK: - 2. Fasting Consistency Bar (7D / 14D Colored by Peak Phase)
