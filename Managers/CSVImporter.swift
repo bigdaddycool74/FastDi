@@ -10,10 +10,14 @@ struct CSVImportSummary {
     let recordTypeLabel: String
 
     var headline: String {
-        if importedCount > 0 {
-            return "Successfully imported \(importedCount) \(recordTypeLabel)"
+        if importedCount > 0 && duplicateCount > 0 {
+            let dupLabel = duplicateCount == 1 ? "duplicate" : "duplicates"
+            return "Imported \(importedCount) \(recordTypeLabel) (\(duplicateCount) \(dupLabel) skipped)"
+        } else if importedCount > 0 {
+            return "Imported \(importedCount) new \(recordTypeLabel)"
         } else if duplicateCount > 0 {
-            return "0 new \(recordTypeLabel) imported (\(duplicateCount) duplicates skipped)"
+            let dupLabel = duplicateCount == 1 ? "duplicate" : "duplicates"
+            return "0 new \(recordTypeLabel) imported (\(duplicateCount) \(dupLabel) skipped)"
         } else {
             return "No valid \(recordTypeLabel) found to import"
         }
@@ -595,8 +599,17 @@ enum CSVImporter {
         var currentField = ""
         var insideQuotes = false
 
-        for char in normalizedText {
+        let chars = Array(normalizedText)
+        var idx = 0
+        while idx < chars.count {
+            let char = chars[idx]
             if char == "\"" {
+                if insideQuotes && idx + 1 < chars.count && chars[idx + 1] == "\"" {
+                    // RFC 4180 escaped quote inside quoted field
+                    currentField.append("\"")
+                    idx += 2
+                    continue
+                }
                 insideQuotes.toggle()
             } else if char == delimiter && !insideQuotes {
                 currentRow.append(currentField.trimmingCharacters(in: .whitespaces))
@@ -611,6 +624,7 @@ enum CSVImporter {
             } else {
                 currentField.append(char)
             }
+            idx += 1
         }
 
         if !currentField.isEmpty || !currentRow.isEmpty {

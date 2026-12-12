@@ -252,20 +252,25 @@ struct SettingsView: View {
             }
 
         case .dataAndPrivacy:
+            let dataSummary = LocalDataSummary(
+                fastRecords: fastRecords,
+                weightRecords: weightRecords,
+                hasActiveFast: timerManager.isFasting
+            )
             categoryDetailContainer(title: category.title) {
-                dataStorageAndPrivacySection
+                dataStorageAndPrivacySection(summary: dataSummary)
             }
             .confirmationDialog(
                 "Reset All Local Data?",
                 isPresented: $showingResetConfirmation,
                 titleVisibility: .visible
             ) {
-                Button("Delete All Fasts & Weight Logs", role: .destructive) {
+                Button("Delete All Local Data", role: .destructive) {
                     resetAllLocalSwiftData()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This permanently removes \(fastRecords.count) fasts and \(weightRecords.count) weight entries stored on this device. This action cannot be undone.")
+                Text(dataSummary.resetConfirmationMessage)
             }
             .sheet(item: $activeCSVImportKind) { importKind in
                 InMemoryDocumentPicker(
@@ -1112,7 +1117,7 @@ struct SettingsView: View {
 
     // MARK: - 4. Data Storage & Privacy (Standalone Local-First SwiftData)
 
-    private var dataStorageAndPrivacySection: some View {
+    private func dataStorageAndPrivacySection(summary: LocalDataSummary) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader(title: "DATA STORAGE & PRIVACY", icon: "externaldrive.fill.badge.checkmark")
 
@@ -1151,6 +1156,15 @@ struct SettingsView: View {
                         Capsule()
                             .fill(Color.green.opacity(0.14))
                     )
+                }
+
+                // Compact Stored Record Inventory (Clear counts before export/reset)
+                HStack(spacing: 8) {
+                    localCountPill(label: "FASTS", value: "\(summary.totalFastCount)")
+                    localCountPill(label: "WEIGHTS", value: "\(summary.weightCount)")
+                    if summary.hasActiveFast {
+                        localCountPill(label: "TIMER", value: "Active", highlight: true)
+                    }
                 }
 
                 Text(healthKitManager.statusMessage)
@@ -1293,6 +1307,10 @@ struct SettingsView: View {
                     .overlay(themeManager.borderColor)
 
                 Button {
+                    guard summary.hasExportableData else {
+                        triggerToast("No completed fasts or weights to export", isError: true)
+                        return
+                    }
                     if let url = CSVExporter.writeFastingCSVFile(
                         fastRecords: fastRecords,
                         weightRecords: weightRecords,
@@ -1306,14 +1324,18 @@ struct SettingsView: View {
                     HStack(spacing: 12) {
                         Image(systemName: "square.and.arrow.up.fill")
                             .font(.body)
-                            .foregroundStyle(themeManager.accentColor)
+                            .foregroundStyle(
+                                summary.hasExportableData
+                                    ? themeManager.accentColor
+                                    : themeManager.secondaryTextColor.opacity(0.45)
+                            )
                             .frame(width: 24)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Export All Data (CSV)")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(themeManager.primaryTextColor)
-                            Text("Exports \(fastRecords.count) fasts and \(weightRecords.count) weight logs")
+                            Text(summary.exportButtonSubtitle)
                                 .font(.caption)
                                 .foregroundStyle(themeManager.secondaryTextColor)
                         }
@@ -1337,22 +1359,24 @@ struct SettingsView: View {
                     HStack(spacing: 12) {
                         Image(systemName: "trash.fill")
                             .font(.body)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(summary.hasAnyLocalData ? Color.red : themeManager.secondaryTextColor.opacity(0.45))
                             .frame(width: 24)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Reset All Local Data")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.red)
-                            Text("Permanently erase all SwiftData records on this device")
+                                .foregroundStyle(summary.hasAnyLocalData ? Color.red : themeManager.secondaryTextColor)
+                            Text(summary.resetButtonSubtitle)
                                 .font(.caption)
                                 .foregroundStyle(themeManager.secondaryTextColor)
                         }
 
                         Spacer()
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(!summary.hasAnyLocalData)
             }
             .padding(16)
             .background(
@@ -1389,6 +1413,25 @@ struct SettingsView: View {
     }
 
     // MARK: - Helpers
+
+    private func localCountPill(label: String, value: String, highlight: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.5)
+                .foregroundStyle(themeManager.secondaryTextColor)
+            Text(value)
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundStyle(highlight ? themeManager.accentColor : themeManager.primaryTextColor)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(themeManager.secondarySurfaceColor)
+        )
+    }
 
     private func sectionHeader(title: String, icon: String) -> some View {
         HStack(spacing: 6) {
@@ -1465,6 +1508,7 @@ struct SettingsView: View {
                 switch kind {
                 case .fasts:
                     summary = try CSVImporter.importFasts(from: payload.data, context: modelContext)
+                    timerManager.refreshLastCompletedFast(from: modelContext)
                 case .weights:
                     summary = try CSVImporter.importWeights(from: payload.data, context: modelContext)
                 }
@@ -1509,11 +1553,11 @@ struct SettingsView: View {
     }
 
     private func resetAllLocalSwiftData() {
-        timerManager.discardActiveFast()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         try? modelContext.delete(model: FastRecord.self)
         try? modelContext.delete(model: WeightRecord.self)
         try? modelContext.save()
+        timerManager.clearAllPersistedTimerState()
         triggerToast("All local records erased")
     }
 }

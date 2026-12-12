@@ -576,6 +576,9 @@ final class ICloudBackupManager {
         if insertedFasts > 0 || insertedWeights > 0 {
             try? context.save()
         }
+        if insertedFasts > 0 {
+            timerManager.refreshLastCompletedFast(from: context)
+        }
 
         // 3. Restore User Preferences, Goal Weight, Theme, and Active Fast Timer
         if overwriteSettings {

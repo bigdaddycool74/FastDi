@@ -269,12 +269,34 @@ final class TimerManager {
         syncWidgetSharedState(reloadTimeline: true)
     }
 
+    /// Re-derives the most recently completed fast duration directly from SwiftData and syncs `FastDiWidget`.
+    /// Call after editing, deleting, importing, restoring, or resetting `FastRecord`s so widget idle state never drifts.
+    @MainActor
+    func refreshLastCompletedFast(from context: ModelContext) {
+        var descriptor = FetchDescriptor<FastRecord>(
+            predicate: #Predicate { $0.endDate != nil },
+            sortBy: [SortDescriptor(\.startDate, order: .reverse)]
+        )
+        descriptor.fetchLimit = 1
+        let latest = (try? context.fetch(descriptor))?.first
+        updateLastCompletedFastHours(latest?.durationHours)
+    }
+
     /// Discards the currently running fast without saving a record.
     func discardActiveFast() {
         activeFastStartDate = nil
         stopHeartbeat()
         now = .now
         syncWidgetSharedState()
+    }
+
+    /// Clears both the active timer and the cached last-completed duration (used during full local data reset).
+    func clearAllPersistedTimerState() {
+        activeFastStartDate = nil
+        lastCompletedFastHours = nil
+        stopHeartbeat()
+        now = .now
+        syncWidgetSharedState(reloadTimeline: true)
     }
 
     /// Refreshes `now` immediately (e.g., when returning from background).

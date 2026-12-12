@@ -119,8 +119,10 @@ struct SharedFastState: Codable, Equatable {
             store.set(state.protocolName, forKey: "fastType")
             store.set(state.currentStage, forKey: "currentStage")
             store.set(state.stageColorHex, forKey: "stageColorHex")
-            if let lastCompleted = state.lastCompletedFastHours {
+            if let lastCompleted = state.lastCompletedFastHours, lastCompleted > 0 {
                 store.set(lastCompleted, forKey: "lastCompletedFastHours")
+            } else {
+                store.removeObject(forKey: "lastCompletedFastHours")
             }
         }
 
@@ -140,8 +142,10 @@ struct SharedFastState: Codable, Equatable {
         kvStore.set(state.protocolName, forKey: "fastdi.widget.protocolName")
         kvStore.set(state.currentStage, forKey: "fastdi.widget.currentStage")
         kvStore.set(state.stageColorHex, forKey: "fastdi.widget.stageColorHex")
-        if let lastCompleted = state.lastCompletedFastHours {
+        if let lastCompleted = state.lastCompletedFastHours, lastCompleted > 0 {
             kvStore.set(lastCompleted, forKey: "fastdi.widget.lastCompletedFastHours")
+        } else {
+            kvStore.removeObject(forKey: "fastdi.widget.lastCompletedFastHours")
         }
         kvStore.set(state.updatedAt.timeIntervalSince1970, forKey: "fastdi.widget.updatedAtEpoch")
         _ = kvStore.synchronize()
@@ -188,15 +192,17 @@ struct SharedFastState: Codable, Equatable {
                     if isFasting && startTS > 0 {
                         let goalH = suite.double(forKey: "goalHours")
                         let proto = suite.string(forKey: "protocolName") ?? suite.string(forKey: "fastType") ?? "Flexi"
+                        let resolvedGoal = (proto == "Flexi") ? 0.0 : (goalH > 0 ? goalH : 16.0)
+                        let lastCompleted = suite.double(forKey: "lastCompletedFastHours")
                         candidates.append(
                             SharedFastState(
                                 isFasting: true,
                                 startDate: Date(timeIntervalSince1970: startTS),
-                                goalHours: goalH > 0 ? goalH : 16.0,
+                                goalHours: resolvedGoal,
                                 protocolName: proto,
                                 currentStage: suite.string(forKey: "currentStage") ?? "Fasting",
                                 stageColorHex: suite.string(forKey: "stageColorHex") ?? "#F43F5E",
-                                lastCompletedFastHours: suite.object(forKey: "lastCompletedFastHours") as? Double,
+                                lastCompletedFastHours: lastCompleted > 0 ? lastCompleted : nil,
                                 updatedAt: Date(timeIntervalSince1970: startTS)
                             )
                         )
@@ -216,16 +222,42 @@ struct SharedFastState: Codable, Equatable {
             candidates.append(decoded)
         }
 
-        // Pick the most recent valid state (preferring active fast if timestamp is fresh)
+        // Pick the most recent valid state and sanitize missing/corrupt fields gracefully
         if let latest = candidates.max(by: { $0.updatedAt < $1.updatedAt }) {
-            return latest
+            return latest.sanitized()
         }
 
         return SharedFastState(
             isFasting: false,
             startDate: nil,
-            goalHours: 16.0,
-            protocolName: "16:8"
+            goalHours: 0.0,
+            protocolName: "Flexi"
+        )
+    }
+
+    /// Ensures missing/empty strings, negative goal values, or inconsistent `isFasting`/`startDate` pairs
+    /// never cause broken UI or NaN math in `FastDiWidget`.
+    private func sanitized() -> SharedFastState {
+        let validActive = isFasting && startDate != nil
+        let validStart = validActive ? startDate : nil
+        let cleanProtocol = protocolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanStage = currentStage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanHex = stageColorHex.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validGoal = goalHours.isFinite && goalHours >= 0 ? goalHours : 0.0
+        let validLastCompleted: Double? = {
+            guard let h = lastCompletedFastHours, h.isFinite, h > 0 else { return nil }
+            return h
+        }()
+
+        return SharedFastState(
+            isFasting: validActive,
+            startDate: validStart,
+            goalHours: validGoal,
+            protocolName: cleanProtocol.isEmpty ? (validGoal > 0 ? "\(Int(validGoal.rounded()))h" : "Flexi") : cleanProtocol,
+            currentStage: cleanStage.isEmpty ? (validActive ? "Fasting" : "Ready to Fast") : cleanStage,
+            stageColorHex: cleanHex.isEmpty ? "#F43F5E" : cleanHex,
+            lastCompletedFastHours: validLastCompleted,
+            updatedAt: updatedAt
         )
     }
 
@@ -266,13 +298,14 @@ struct SharedFastState: Codable, Equatable {
         if (isFasting && startEpoch > 0) || updatedEpoch > 0 {
             let goalHours = kvStore.double(forKey: "fastdi.widget.goalHours")
             let protocolName = kvStore.string(forKey: "fastdi.widget.protocolName") ?? "Flexi"
+            let resolvedGoal = (protocolName == "Flexi") ? 0.0 : (goalHours > 0 ? goalHours : 16.0)
             let currentStage = kvStore.string(forKey: "fastdi.widget.currentStage") ?? (isFasting ? "Fasting" : "Ready to Fast")
             let stageColorHex = kvStore.string(forKey: "fastdi.widget.stageColorHex") ?? "#F43F5E"
             let lastCompleted = kvStore.double(forKey: "fastdi.widget.lastCompletedFastHours")
             return SharedFastState(
                 isFasting: isFasting && startEpoch > 0,
                 startDate: (isFasting && startEpoch > 0) ? Date(timeIntervalSince1970: startEpoch) : nil,
-                goalHours: goalHours > 0 ? goalHours : 16.0,
+                goalHours: resolvedGoal,
                 protocolName: protocolName,
                 currentStage: currentStage,
                 stageColorHex: stageColorHex,
@@ -287,12 +320,13 @@ struct SharedFastState: Codable, Equatable {
            let peek = try? JSONDecoder().decode(MinimalBackupSnapshotPeek.self, from: decompressed) {
             let activeEpoch = peek.settings.activeFastStartEpoch ?? 0
             let isFastingNow = activeEpoch > 0
-            let targetH = peek.settings.targetFastHours ?? 16.0
             let preset = peek.settings.selectedPresetId ?? "Flexi"
+            let targetH = peek.settings.targetFastHours ?? 0.0
+            let resolvedGoal = (preset == "Flexi" || targetH <= 0) ? 0.0 : targetH
             return SharedFastState(
                 isFasting: isFastingNow,
                 startDate: isFastingNow ? Date(timeIntervalSince1970: activeEpoch) : nil,
-                goalHours: targetH > 0 ? targetH : 16.0,
+                goalHours: resolvedGoal,
                 protocolName: preset,
                 currentStage: isFastingNow ? "Fasting" : "Ready to Fast",
                 stageColorHex: "#F43F5E",

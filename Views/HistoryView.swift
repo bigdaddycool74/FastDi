@@ -1086,7 +1086,7 @@ struct HistoryView: View {
             editingRecord.targetZone = peakZone.rawValue
             editingRecord.note = resolvedNote
             try? modelContext.save()
-            refreshLastCompletedFast()
+            timerManager.refreshLastCompletedFast(from: modelContext)
             iCloudBackupManager.scheduleAutoBackup(context: modelContext)
             triggerHapticAndToast("Updated fast (\(editingRecord.formattedDurationShort))")
         } else {
@@ -1099,7 +1099,7 @@ struct HistoryView: View {
             )
             modelContext.insert(newRecord)
             try? modelContext.save()
-            refreshLastCompletedFast()
+            timerManager.refreshLastCompletedFast(from: modelContext)
             iCloudBackupManager.scheduleAutoBackup(context: modelContext)
             triggerHapticAndToast("Logged \(newRecord.formattedDurationShort) fast")
         }
@@ -1110,21 +1110,9 @@ struct HistoryView: View {
     private func deleteFastRecord(_ record: FastRecord) {
         modelContext.delete(record)
         try? modelContext.save()
-        refreshLastCompletedFast()
+        timerManager.refreshLastCompletedFast(from: modelContext)
         iCloudBackupManager.scheduleAutoBackup(context: modelContext)
         triggerHapticAndToast("Deleted fast record")
-    }
-
-    /// Re-derives "last completed fast" from the store itself (the `@Query` snapshot is stale right after a save),
-    /// so backdated manual entries, edits, and deletions never leave a wrong value on the Timer tab / widget.
-    private func refreshLastCompletedFast() {
-        var descriptor = FetchDescriptor<FastRecord>(
-            predicate: #Predicate { $0.endDate != nil },
-            sortBy: [SortDescriptor(\.startDate, order: .reverse)]
-        )
-        descriptor.fetchLimit = 1
-        let latest = (try? modelContext.fetch(descriptor))?.first
-        timerManager.updateLastCompletedFastHours(latest?.durationHours)
     }
 
     private func triggerHapticAndToast(_ text: String) {
