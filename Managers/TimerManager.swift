@@ -161,43 +161,10 @@ final class TimerManager {
         MetabolicZoneStage.stage(forElapsedHours: elapsedHours)
     }
 
-    /// Next upcoming metabolic stage during an active fast, or `nil` when idle or already in Deep Ketosis (`72h+`).
-    var nextMetabolicStage: MetabolicZoneStage? {
-        guard isFasting else { return nil }
-        return activeMetabolicStage.nextStage
-    }
-
-    /// Estimated timestamp when the next metabolic stage will begin, derived from `activeFastStartDate`.
-    var nextStageEntryDate: Date? {
-        guard let startDate = activeFastStartDate,
-              let nextStage = nextMetabolicStage else {
-            return nil
-        }
-        return nextStage.estimatedEntryDate(from: startDate)
-    }
-
-    /// Remaining seconds until the next metabolic stage begins, or `nil` when idle or in Deep Ketosis.
-    var timeUntilNextStage: TimeInterval? {
-        guard let entryDate = nextStageEntryDate else { return nil }
-        return max(0, entryDate.timeIntervalSince(now))
-    }
-
-    /// Remaining seconds until the configured fixed goal is reached (`0` once reached, `nil` in Flexi mode or when idle).
-    var goalRemainingTime: TimeInterval? {
-        guard let projected = projectedEndDate else { return nil }
-        return max(0, projected.timeIntervalSince(now))
-    }
-
     /// True when a fixed hour goal is active and elapsed time has reached or exceeded it.
     var hasReachedGoal: Bool {
         guard isFasting, let targetFastHours, targetFastHours > 0 else { return false }
         return elapsedHours >= targetFastHours
-    }
-
-    /// Estimated timestamp for any hour offset from the active fast's start date.
-    func estimatedDate(forHours hours: Double) -> Date? {
-        guard let startDate = activeFastStartDate else { return nil }
-        return startDate.addingTimeInterval(hours * 3600.0)
     }
 
     /// Whether the user has entered the Autophagy milestone window (~16h+).

@@ -31,29 +31,25 @@ struct TimerView: View {
             themeManager.backgroundColor
                 .ignoresSafeArea()
 
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 18) {
-                    topQuickBar
-                        .padding(.horizontal, 24)
-                        .padding(.top, 8)
-
-                    centralDialView
-                        .padding(.top, 4)
-
-                    MetabolicZoneStripView {
-                        inspectedMilestone = nil
-                        showingFastingZonesSheet = true
-                    }
+            VStack(spacing: 0) {
+                topQuickBar
                     .padding(.horizontal, 24)
+                    .padding(.top, 8)
 
-                    startedAndGoalSection
-                        .padding(.horizontal, 28)
-                        .padding(.top, 2)
+                Spacer(minLength: 12)
 
-                    primaryActionButton
-                        .padding(.top, 8)
-                        .padding(.bottom, 24)
-                }
+                centralDialView
+                    .padding(.vertical, 8)
+
+                Spacer(minLength: 16)
+
+                startedAndGoalSection
+                    .padding(.horizontal, 28)
+
+                Spacer(minLength: 24)
+
+                primaryActionButton
+                    .padding(.bottom, 24)
             }
 
             if let completionToast {
@@ -228,25 +224,43 @@ struct TimerView: View {
                 ringMilestoneNode(for: milestone)
             }
 
-            // Center Stack: Active Phase Title, Optional Goal %, and HH:MM:SS Counter
+            // Center Stack: Tappable Active Phase Title, Optional Goal %, and HH:MM:SS Counter
             VStack(spacing: 6) {
-                HStack(spacing: 5) {
-                    Image(
-                        systemName: timerManager.isFasting
-                            ? timerManager.activeMetabolicStage.systemIcon
-                            : "sparkles"
-                    )
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(themeManager.accentColor)
+                Button {
+                    inspectedMilestone = nil
+                    showingFastingZonesSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(
+                            systemName: timerManager.isFasting
+                                ? timerManager.activeMetabolicStage.systemIcon
+                                : "sparkles"
+                        )
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(themeManager.accentColor)
 
-                    Text(
-                        timerManager.isFasting
-                            ? timerManager.activeMetabolicStage.shortTitle
-                            : (timerManager.isFlexiMode ? "Flexi Fast" : "Ready to Fast")
-                    )
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(themeManager.accentColor)
+                        Text(
+                            timerManager.isFasting
+                                ? timerManager.activeMetabolicStage.shortTitle
+                                : (timerManager.isFlexiMode ? "Flexi Fast" : "Ready to Fast")
+                        )
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(themeManager.accentColor.opacity(0.7))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    timerManager.isFasting
+                        ? "Active stage: \(timerManager.activeMetabolicStage.shortTitle). View fasting zones"
+                        : "View fasting zones"
+                )
 
                 // Only display percentage label when a fixed hour target is set
                 if let pct = timerManager.elapsedPercentage {

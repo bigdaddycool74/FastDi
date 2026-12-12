@@ -864,6 +864,38 @@ struct HistoryView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 14) {
+                    // Optional Note Field (Placed above pickers so it is immediately visible)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("NOTE (OPTIONAL)")
+                            .font(.system(size: 11, weight: .bold))
+                            .tracking(0.6)
+                            .foregroundStyle(themeManager.secondaryTextColor)
+
+                        TextField(
+                            "Add a note about this fast...",
+                            text: $draftNote,
+                            axis: .vertical
+                        )
+                        .lineLimit(3...5)
+                        .font(.subheadline)
+                        .foregroundStyle(themeManager.primaryTextColor)
+                        .frame(minHeight: 68, alignment: .topLeading)
+                        .padding(12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(themeManager.secondarySurfaceColor)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                                )
+                        )
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+
+                    Divider()
+                        .overlay(themeManager.borderColor)
+
                     // Start Date & Time Wheel
                     VStack(alignment: .leading, spacing: 4) {
                         Text("FAST STARTED")
@@ -871,7 +903,6 @@ struct HistoryView: View {
                             .tracking(0.6)
                             .foregroundStyle(themeManager.secondaryTextColor)
                             .padding(.horizontal, 20)
-                            .padding(.top, 10)
 
                         DatePicker(
                             "Start Date",
@@ -916,36 +947,6 @@ struct HistoryView: View {
                         .clipped()
                         .frame(maxWidth: .infinity)
                     }
-
-                    Divider()
-                        .overlay(themeManager.borderColor)
-
-                    // Optional Note Field
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("NOTE (OPTIONAL)")
-                            .font(.system(size: 11, weight: .bold))
-                            .tracking(0.6)
-                            .foregroundStyle(themeManager.secondaryTextColor)
-
-                        TextField(
-                            "Add a note about this fast...",
-                            text: $draftNote,
-                            axis: .vertical
-                        )
-                        .lineLimit(1...3)
-                        .font(.subheadline)
-                        .foregroundStyle(themeManager.primaryTextColor)
-                        .padding(12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(themeManager.secondarySurfaceColor)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
-                                )
-                        )
-                    }
-                    .padding(.horizontal, 20)
 
                     if let editingRecord {
                         Button(role: .destructive) {

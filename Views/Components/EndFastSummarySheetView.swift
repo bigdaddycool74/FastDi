@@ -213,9 +213,10 @@ struct EndFastSummarySheetView: View {
                             text: $noteText,
                             axis: .vertical
                         )
-                        .lineLimit(1...3)
+                        .lineLimit(3...5)
                         .font(.subheadline)
                         .foregroundStyle(themeManager.primaryTextColor)
+                        .frame(minHeight: 68, alignment: .topLeading)
                         .padding(12)
                         .background(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
