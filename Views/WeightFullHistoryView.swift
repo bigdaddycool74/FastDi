@@ -12,6 +12,18 @@ struct WeightFullHistoryView: View {
     @State private var searchText: String = ""
     @State private var selectedPeriod: WeightChartPeriod = .allTime
 
+    private static let wideSearchDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MMMM d, yyyy h:mm a"
+        return df
+    }()
+
+    private static let shortSearchDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MMM d, yyyy"
+        return df
+    }()
+
     private var filteredWeights: [WeightRecord] {
         let unit = themeManager.weightUnit
         var results = allWeightsNewestFirst
@@ -26,12 +38,8 @@ struct WeightFullHistoryView: View {
 
         return results.filter { record in
             let formattedVal = record.formattedWeight(in: unit).lowercased()
-            let formattedDate = record.date.formatted(
-                .dateTime.month(.wide).day().year().hour().minute()
-            ).lowercased()
-            let shortDate = record.date.formatted(
-                .dateTime.month(.abbreviated).day().year()
-            ).lowercased()
+            let formattedDate = Self.wideSearchDateFormatter.string(from: record.date).lowercased()
+            let shortDate = Self.shortSearchDateFormatter.string(from: record.date).lowercased()
             return formattedVal.contains(trimmed)
                 || formattedDate.contains(trimmed)
                 || shortDate.contains(trimmed)

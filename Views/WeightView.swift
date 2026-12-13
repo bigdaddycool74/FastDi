@@ -56,6 +56,94 @@ struct WeightView: View {
     // Toast Notification State
     @State private var toastMessage: String?
 
+    // Cached derived weight analytics (avoids recomputing rolling averages & deltas on toast/sheet/wheel updates)
+    private struct WeightCacheKey: Equatable {
+        let count: Int
+        let latestId: UUID?
+        let latestKg: Double?
+        let latestDate: Date?
+        let earliestId: UUID?
+        let unit: WeightUnit
+        let goalWeightKg: Double
+        let period: WeightChartPeriod
+        let localEditRevision: Int
+    }
+
+    private struct WeightAnalyticsCache {
+        let deltaSummary: WeightDeltaSummary
+        let weeklyRate: Double?
+        let sevenDayVal: Double?
+        let fourteenDayVal: Double?
+        let thirtyDayVal: Double?
+        let chartPoints: [WeightRollingAveragePoint]
+        let yDomain: ClosedRange<Double>
+    }
+
+    @State private var localEditRevision: Int = 0
+    @State private var cachedAnalytics: WeightAnalyticsCache?
+
+    private var weightCacheKey: WeightCacheKey {
+        WeightCacheKey(
+            count: weightRecords.count,
+            latestId: latestRecord?.id,
+            latestKg: latestRecord?.weightKg,
+            latestDate: latestRecord?.date,
+            earliestId: earliestRecord?.id,
+            unit: themeManager.weightUnit,
+            goalWeightKg: themeManager.goalWeightKg,
+            period: selectedPeriod,
+            localEditRevision: localEditRevision
+        )
+    }
+
+    private func computeWeightAnalytics() -> WeightAnalyticsCache {
+        let unit = themeManager.weightUnit
+        let goalValue = unit.fromKilograms(themeManager.goalWeightKg)
+        let deltaSummary = WeightTrendAnalytics.deltaSummary(
+            recordsNewestFirst: weightRecords,
+            unit: unit
+        )
+        let weeklyRate = WeightTrendAnalytics.thirtyDayWeeklyRate(
+            recordsNewestFirst: weightRecords,
+            in: unit
+        )
+        let sevenDayVal = WeightTrendAnalytics.historicalWeight(
+            recordsNewestFirst: weightRecords,
+            daysAgo: 7,
+            in: unit
+        )
+        let fourteenDayVal = WeightTrendAnalytics.historicalWeight(
+            recordsNewestFirst: weightRecords,
+            daysAgo: 14,
+            in: unit
+        )
+        let thirtyDayVal = WeightTrendAnalytics.historicalWeight(
+            recordsNewestFirst: weightRecords,
+            daysAgo: 30,
+            in: unit
+        )
+        let chartPoints = WeightTrendAnalytics.rollingAverageSeries(
+            recordsNewestFirst: weightRecords,
+            windowDays: 7,
+            periodLookbackDays: selectedPeriod.lookbackDays,
+            unit: unit
+        )
+        let yDomain = WeightTrendAnalytics.goalAnchoredYDomain(
+            for: chartPoints,
+            goalValue: goalValue,
+            unit: unit
+        )
+        return WeightAnalyticsCache(
+            deltaSummary: deltaSummary,
+            weeklyRate: weeklyRate,
+            sevenDayVal: sevenDayVal,
+            fourteenDayVal: fourteenDayVal,
+            thirtyDayVal: thirtyDayVal,
+            chartPoints: chartPoints,
+            yDomain: yDomain
+        )
+    }
+
     /// Oldest weight entry on the chronological timeline.
     private var earliestRecord: WeightRecord? {
         weightRecords.last
@@ -67,6 +155,8 @@ struct WeightView: View {
     }
 
     var body: some View {
+        let analytics = cachedAnalytics ?? computeWeightAnalytics()
+
         NavigationStack {
             ZStack(alignment: .top) {
                 themeManager.backgroundColor
@@ -74,11 +164,18 @@ struct WeightView: View {
 
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 20) {
-                        weightEntryHeaderCard
-                        weightGoalSectionCard
+                        weightEntryHeaderCard(deltaSummary: analytics.deltaSummary)
+                        weightGoalSectionCard(weeklyRate: analytics.weeklyRate)
                         appleWatchActivityCard
-                        recentWeightsSnapshotSection
-                        interactiveTrendChartCard
+                        recentWeightsSnapshotSection(
+                            sevenDayVal: analytics.sevenDayVal,
+                            fourteenDayVal: analytics.fourteenDayVal,
+                            thirtyDayVal: analytics.thirtyDayVal
+                        )
+                        interactiveTrendChartCard(
+                            chartPoints: analytics.chartPoints,
+                            yDomain: analytics.yDomain
+                        )
                         loggedEntriesListSection
                     }
                     .padding(.horizontal, 20)
@@ -106,20 +203,24 @@ struct WeightView: View {
             .sheet(isPresented: $showingFullHistorySheet) {
                 WeightFullHistoryView()
             }
+            .onAppear {
+                if cachedAnalytics == nil {
+                    cachedAnalytics = computeWeightAnalytics()
+                }
+            }
+            .onChange(of: weightCacheKey) { _, _ in
+                cachedAnalytics = computeWeightAnalytics()
+            }
         }
     }
 
     // MARK: - 1. Weight Entry Header Card & "+ Log Weight" Button
 
-    private var weightEntryHeaderCard: some View {
+    private func weightEntryHeaderCard(deltaSummary: WeightDeltaSummary) -> some View {
         let unit = themeManager.weightUnit
         let currentDisplay = latestRecord.map {
             String(format: "%.1f", $0.weight(in: unit))
         } ?? String(format: "%.1f", unit.fromKilograms(themeManager.goalWeightKg))
-        let deltaSummary = WeightTrendAnalytics.deltaSummary(
-            recordsNewestFirst: weightRecords,
-            unit: unit
-        )
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 16) {
@@ -221,7 +322,7 @@ struct WeightView: View {
 
     // MARK: - 2. "Weight Goal" Section Card
 
-    private var weightGoalSectionCard: some View {
+    private func weightGoalSectionCard(weeklyRate: Double?) -> some View {
         let unit = themeManager.weightUnit
         let goalVal = unit.fromKilograms(themeManager.goalWeightKg)
         let currentVal = latestRecord?.weight(in: unit) ?? goalVal
@@ -249,7 +350,6 @@ struct WeightView: View {
         }()
 
         let progressPercent = Int((progressFraction * 100.0).rounded())
-        let weeklyRate = WeightTrendAnalytics.thirtyDayWeeklyRate(recordsNewestFirst: weightRecords, in: unit)
         let estimatedGoalText = WeightTrendAnalytics.estimatedTimeToGoal(
             currentVal: currentVal,
             goalVal: goalVal,
@@ -590,12 +690,13 @@ struct WeightView: View {
 
     // MARK: - 3. "Recent Weights" Snapshot
 
-    private var recentWeightsSnapshotSection: some View {
+    private func recentWeightsSnapshotSection(
+        sevenDayVal: Double?,
+        fourteenDayVal: Double?,
+        thirtyDayVal: Double?
+    ) -> some View {
         let unit = themeManager.weightUnit
         let latestVal = latestRecord?.weight(in: unit)
-        let sevenDayVal = WeightTrendAnalytics.historicalWeight(recordsNewestFirst: weightRecords, daysAgo: 7, in: unit)
-        let fourteenDayVal = WeightTrendAnalytics.historicalWeight(recordsNewestFirst: weightRecords, daysAgo: 14, in: unit)
-        let thirtyDayVal = WeightTrendAnalytics.historicalWeight(recordsNewestFirst: weightRecords, daysAgo: 30, in: unit)
 
         return VStack(alignment: .leading, spacing: 12) {
             Text("Recent Weights Snapshot")
@@ -698,23 +799,15 @@ struct WeightView: View {
 
     // MARK: - 4. Interactive Trend Chart (7D, 30D, 90D, 180D, 1Y, All)
 
-    private var interactiveTrendChartCard: some View {
+    private func interactiveTrendChartCard(
+        chartPoints: [WeightRollingAveragePoint],
+        yDomain: ClosedRange<Double>
+    ) -> some View {
         let unit = themeManager.weightUnit
         let goalValue = unit.fromKilograms(themeManager.goalWeightKg)
-        let chartPoints = WeightTrendAnalytics.rollingAverageSeries(
-            recordsNewestFirst: weightRecords,
-            windowDays: 7,
-            periodLookbackDays: selectedPeriod.lookbackDays,
-            unit: unit
-        )
         let showRollingAverage = chartPoints.count >= 2
             && chartPoints.contains(where: { $0.windowSampleCount >= 2 })
         let latestRollingAvg = showRollingAverage ? chartPoints.last?.rollingAverage : nil
-        let yDomain = WeightTrendAnalytics.goalAnchoredYDomain(
-            for: chartPoints,
-            goalValue: goalValue,
-            unit: unit
-        )
 
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
@@ -960,6 +1053,7 @@ struct WeightView: View {
                             Button(role: .destructive) {
                                 modelContext.delete(record)
                                 try? modelContext.save()
+                                localEditRevision += 1
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.footnote)
@@ -1300,6 +1394,7 @@ struct WeightView: View {
             modelContext.insert(record)
         }
         try? modelContext.save()
+        localEditRevision += 1
         iCloudBackupManager.scheduleAutoBackup(context: modelContext)
         editingWeightRecord = nil
 

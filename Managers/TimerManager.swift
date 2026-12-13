@@ -182,7 +182,7 @@ final class TimerManager {
     /// Starts a new fast and persists `activeFastStartDate` to `UserDefaults`.
     func startFast(startDate: Date = .now, preset: FastingPreset? = nil) {
         if let preset {
-            applyPreset(preset)
+            applyPreset(preset, syncWidget: false)
         }
         let currentNow = Date.now
         now = currentNow
@@ -200,11 +200,13 @@ final class TimerManager {
     }
 
     /// Applies a fixed-hour fasting preset.
-    func applyPreset(_ preset: FastingPreset) {
+    func applyPreset(_ preset: FastingPreset, syncWidget: Bool = true) {
         selectedPresetId = preset.id
         targetFastHours = preset.fastingHours
         targetFastZone = preset.targetZone.rawValue
-        syncWidgetSharedState()
+        if syncWidget {
+            syncWidgetSharedState()
+        }
     }
 
     /// Applies a custom fasting hour goal (clamped to `1...168` hours) without disturbing an active fast's start date.
@@ -255,7 +257,7 @@ final class TimerManager {
         context.insert(record)
         try? context.save()
 
-        lastCompletedFastHours = elapsedHoursAtEnd
+        lastCompletedFastHours = elapsedHoursAtEnd > 0 ? elapsedHoursAtEnd : nil
         activeFastStartDate = nil
         stopHeartbeat()
         now = .now
@@ -265,7 +267,7 @@ final class TimerManager {
 
     /// Updates the most recently completed fast duration and immediately syncs the App Group widget state.
     func updateLastCompletedFastHours(_ hours: Double?) {
-        lastCompletedFastHours = hours
+        lastCompletedFastHours = hours.flatMap { $0 > 0 ? $0 : nil }
         syncWidgetSharedState(reloadTimeline: true)
     }
 
@@ -311,7 +313,7 @@ final class TimerManager {
     /// `UserDefaults(suiteName: "group.07ebc045030d1934.1")`, `NSUbiquitousKeyValueStore.default`, and shared Keychain,
     /// then calls `WidgetCenter.shared.reloadAllTimelines()`.
     func syncWidgetSharedState(reloadTimeline: Bool = true) {
-        let stageInfo = Self.widgetStageMetadata(forElapsedHours: elapsedHours, isFasting: isFasting)
+        let stageInfo = SharedFastState.stageMetadata(forElapsedHours: elapsedHours, isFasting: isFasting)
         // Preserve 0.0 when in Flexi mode so the widget dynamically scales to the next milestone (16h -> 24h -> 48h -> 72h)
         // or uses the user's explicit targetFastHours preset when configured.
         let resolvedGoalHours = targetFastHours ?? 0.0
@@ -333,24 +335,6 @@ final class TimerManager {
         )
 
         SharedFastState.save(sharedState, reloadTimelines: reloadTimeline)
-    }
-
-    private static func widgetStageMetadata(forElapsedHours hours: Double, isFasting: Bool) -> (title: String, colorHex: String) {
-        guard isFasting else {
-            return ("Ready to Fast", "#9CA3AF")
-        }
-        switch hours {
-        case ..<4:
-            return ("Anabolic", "#38BDF8")
-        case 4..<16:
-            return ("Catabolic", "#F59E0B")
-        case 16..<24:
-            return ("Fat Burning", "#FF943D")
-        case 24..<72:
-            return ("Ketosis", "#F43F5E")
-        default:
-            return ("Deep Ketosis", "#A855F7")
-        }
     }
 
     // MARK: - Private Helpers

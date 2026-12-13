@@ -85,9 +85,14 @@ struct FastDiWidgetEntry: TimelineEntry {
     var idleSubtitleText: String {
         if let lastHours = lastCompletedFastHours, lastHours > 0 {
             let totalMinutes = Int((lastHours * 60.0).rounded())
-            let h = totalMinutes / 60
-            let m = totalMinutes % 60
-            return m > 0 ? "Last fast: \(h)h \(m)m" : "Last fast: \(h)h"
+            if totalMinutes > 0 {
+                let h = totalMinutes / 60
+                let m = totalMinutes % 60
+                if h == 0 {
+                    return "Last fast: \(m)m"
+                }
+                return m > 0 ? "Last fast: \(h)h \(m)m" : "Last fast: \(h)h"
+            }
         }
         if goalHours > 0 {
             return "Goal: \(Int(goalHours.rounded()))h (\(protocolName))"
@@ -155,7 +160,7 @@ struct FastDiWidgetProvider: TimelineProvider {
         let sortedDates = scheduledDates.sorted()
         let entries: [FastDiWidgetEntry] = sortedDates.map { entryDate in
             let elapsedH = max(0, entryDate.timeIntervalSince(startDate)) / 3600.0
-            let stage = Self.resolveStage(forElapsedHours: elapsedH)
+            let stage = SharedFastState.stageMetadata(forElapsedHours: elapsedH, isFasting: true)
             return FastDiWidgetEntry(
                 date: entryDate,
                 isFasting: true,
@@ -176,7 +181,7 @@ struct FastDiWidgetProvider: TimelineProvider {
         let state = SharedFastState.load()
         if state.isFasting, let startDate = state.startDate {
             let elapsedH = max(0, referenceDate.timeIntervalSince(startDate)) / 3600.0
-            let stage = Self.resolveStage(forElapsedHours: elapsedH)
+            let stage = SharedFastState.stageMetadata(forElapsedHours: elapsedH, isFasting: true)
             return FastDiWidgetEntry(
                 date: referenceDate,
                 isFasting: true,
@@ -198,21 +203,6 @@ struct FastDiWidgetProvider: TimelineProvider {
                 stageColorHex: "#9CA3AF",
                 lastCompletedFastHours: state.lastCompletedFastHours
             )
-        }
-    }
-
-    private static func resolveStage(forElapsedHours hours: Double) -> (title: String, colorHex: String) {
-        switch hours {
-        case ..<4:
-            return ("Anabolic", "#38BDF8")
-        case 4..<16:
-            return ("Catabolic", "#F59E0B")
-        case 16..<24:
-            return ("Fat Burning", "#FF943D")
-        case 24..<72:
-            return ("Ketosis", "#F43F5E")
-        default:
-            return ("Deep Ketosis", "#A855F7")
         }
     }
 }

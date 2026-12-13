@@ -601,11 +601,17 @@ final class ICloudBackupManager {
             timerManager.targetFastZone = s.targetFastZone
             timerManager.selectedPresetId = s.selectedPresetId
 
+            var startedActiveFast = false
             if !timerManager.isFasting, let activeStartEpoch = s.activeFastStartEpoch, activeStartEpoch > 0 {
                 let startDate = Date(timeIntervalSince1970: activeStartEpoch)
                 if startDate <= Date.now {
                     timerManager.startFast(startDate: startDate)
+                    themeManager.syncMilestoneNotifications(activeFastStartDate: timerManager.activeFastStartDate)
+                    startedActiveFast = true
                 }
+            }
+            if !startedActiveFast {
+                timerManager.syncWidgetSharedState(reloadTimeline: true)
             }
         }
 
@@ -691,9 +697,9 @@ final class ICloudBackupManager {
 
         let fastsCount = Int(kvStore.longLong(forKey: Keys.cloudFastsCountKey))
         let weightsCount = Int(kvStore.longLong(forKey: Keys.cloudWeightsCountKey))
-        if fastsCount > 0 || weightsCount > 0 {
-            cloudFastsCount = fastsCount
-            cloudWeightsCount = weightsCount
+        if hasCloudBackup {
+            cloudFastsCount = max(0, fastsCount)
+            cloudWeightsCount = max(0, weightsCount)
         }
     }
 
@@ -733,7 +739,8 @@ final class ICloudBackupManager {
                 let localWeightsCount = (try? ctx.fetchCount(FetchDescriptor<WeightRecord>())) ?? 0
                 let isLocalEmpty = (localFastsCount == 0 && localWeightsCount == 0 && !tm.isFasting)
 
-                if isLocalEmpty && (!snapshot.fasts.isEmpty || !snapshot.weights.isEmpty) {
+                let cloudHasData = !snapshot.fasts.isEmpty || !snapshot.weights.isEmpty || snapshot.settings.activeFastStartEpoch != nil
+                if isLocalEmpty && cloudHasData {
                     _ = self.restoreFromICloud(
                         context: ctx,
                         timerManager: tm,

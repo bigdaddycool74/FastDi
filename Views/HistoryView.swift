@@ -41,18 +41,52 @@ struct HistoryView: View {
     // Toast feedback
     @State private var toastMessage: String?
 
+    // Cached derived analytics (avoids recomputing streaks & monthly groups on toast/sheet/picker updates)
+    private struct HistoryCacheKey: Equatable {
+        let count: Int
+        let firstId: UUID?
+        let firstEndDate: Date?
+        let activeFastStartDate: Date?
+        let localEditRevision: Int
+    }
+
+    @State private var localEditRevision: Int = 0
+    @State private var cachedCompleted: [FastRecord]?
+    @State private var cachedSummary: FastingHistorySummary?
+    @State private var cachedGroups: [MonthlyFastSummaryGroup]?
+
+    private var historyCacheKey: HistoryCacheKey {
+        HistoryCacheKey(
+            count: fastRecords.count,
+            firstId: fastRecords.first?.id,
+            firstEndDate: fastRecords.first?.endDate,
+            activeFastStartDate: timerManager.activeFastStartDate,
+            localEditRevision: localEditRevision
+        )
+    }
+
     /// Completed fasts sorted newest first.
     private var completedFastRecords: [FastRecord] {
         fastRecords.filter { $0.endDate != nil }
     }
 
-    var body: some View {
+    private func refreshHistoryCache() {
         let completed = completedFastRecords
-        let summary = FastingHistoryAnalytics.summarize(
+        cachedCompleted = completed
+        cachedSummary = FastingHistoryAnalytics.summarize(
             records: completed,
             activeFastStartDate: timerManager.activeFastStartDate
         )
-        let groups = buildMonthlyGroups(from: completed)
+        cachedGroups = buildMonthlyGroups(from: completed)
+    }
+
+    var body: some View {
+        let completed = cachedCompleted ?? completedFastRecords
+        let summary = cachedSummary ?? FastingHistoryAnalytics.summarize(
+            records: completed,
+            activeFastStartDate: timerManager.activeFastStartDate
+        )
+        let groups = cachedGroups ?? buildMonthlyGroups(from: completed)
 
         ZStack(alignment: .top) {
             themeManager.backgroundColor
@@ -88,11 +122,24 @@ struct HistoryView: View {
                 monthlyDetailModalView(for: activeGroup)
             }
         }
-        .sheet(isPresented: $showingFastEditorSheet) {
+        .sheet(
+            isPresented: Binding(
+                get: { showingFastEditorSheet && selectedMonthIdForDetail == nil },
+                set: { if !$0 { showingFastEditorSheet = false } }
+            )
+        ) {
             fastEditorModalSheet
         }
         .sheet(item: $exportedCSVFile) { file in
             ActivityShareSheet(activityItems: [file.url])
+        }
+        .onAppear {
+            if cachedGroups == nil {
+                refreshHistoryCache()
+            }
+        }
+        .onChange(of: historyCacheKey) { _, _ in
+            refreshHistoryCache()
         }
     }
 
@@ -1086,6 +1133,7 @@ struct HistoryView: View {
             editingRecord.targetZone = peakZone.rawValue
             editingRecord.note = resolvedNote
             try? modelContext.save()
+            localEditRevision += 1
             timerManager.refreshLastCompletedFast(from: modelContext)
             iCloudBackupManager.scheduleAutoBackup(context: modelContext)
             triggerHapticAndToast("Updated fast (\(editingRecord.formattedDurationShort))")
@@ -1099,6 +1147,7 @@ struct HistoryView: View {
             )
             modelContext.insert(newRecord)
             try? modelContext.save()
+            localEditRevision += 1
             timerManager.refreshLastCompletedFast(from: modelContext)
             iCloudBackupManager.scheduleAutoBackup(context: modelContext)
             triggerHapticAndToast("Logged \(newRecord.formattedDurationShort) fast")
@@ -1110,6 +1159,7 @@ struct HistoryView: View {
     private func deleteFastRecord(_ record: FastRecord) {
         modelContext.delete(record)
         try? modelContext.save()
+        localEditRevision += 1
         timerManager.refreshLastCompletedFast(from: modelContext)
         iCloudBackupManager.scheduleAutoBackup(context: modelContext)
         triggerHapticAndToast("Deleted fast record")

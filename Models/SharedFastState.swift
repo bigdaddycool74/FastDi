@@ -56,6 +56,27 @@ struct SharedFastState: Codable, Equatable {
         self.updatedAt = updatedAt
     }
 
+    // MARK: - Shared Metabolic Stage Metadata (App + Widget)
+
+    /// Single source of truth for widget stage title and hex color across `FastDi` and `FastDiWidgetExtension`.
+    static func stageMetadata(forElapsedHours hours: Double, isFasting: Bool) -> (title: String, colorHex: String) {
+        guard isFasting else {
+            return ("Ready to Fast", "#9CA3AF")
+        }
+        switch hours {
+        case ..<4:
+            return ("Anabolic", "#38BDF8")
+        case 4..<16:
+            return ("Catabolic", "#F59E0B")
+        case 16..<24:
+            return ("Fat Burning", "#FF943D")
+        case 24..<72:
+            return ("Ketosis", "#F43F5E")
+        default:
+            return ("Deep Ketosis", "#A855F7")
+        }
+    }
+
     // MARK: - App Group Discovery
 
     /// Candidate App Group identifiers prioritized with `group.07ebc045030d1934.1` first.
@@ -103,8 +124,7 @@ struct SharedFastState: Codable, Equatable {
         }
 
         // Channel 2: App Group UserDefaults (`UserDefaults(suiteName: "group.07ebc045030d1934.1")`)
-        var stores: [UserDefaults] = candidateAppGroupIDs.compactMap { UserDefaults(suiteName: $0) }
-        stores.append(.standard)
+        let stores: [UserDefaults] = candidateAppGroupIDs.compactMap { UserDefaults(suiteName: $0) }
 
         for store in stores {
             store.set(encodedData, forKey: userDefaultsKey)
