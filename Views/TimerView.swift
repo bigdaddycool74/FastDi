@@ -529,7 +529,7 @@ struct TimerView: View {
                 }
             }
         }
-        .presentationDetents([.height(260)])
+        .presentationDetents([.height(260), .medium])
         .preferredColorScheme(.dark)
     }
 

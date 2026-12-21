@@ -504,31 +504,40 @@ final class ICloudBackupManager {
 
         // 1. Restore FastRecord entries with O(1) bucketed deduplication (matching startDate & endDate within ±60 seconds)
         let existingFasts = (try? context.fetch(FetchDescriptor<FastRecord>())) ?? []
-        var fastBuckets: [Int: [(start: TimeInterval, end: TimeInterval)]] = [:]
+        var fastBuckets: [Int: [(start: TimeInterval, end: TimeInterval, record: FastRecord)]] = [:]
         fastBuckets.reserveCapacity(existingFasts.count)
         for fast in existingFasts {
             let s = fast.startDate.timeIntervalSince1970
             let e = (fast.endDate ?? fast.startDate).timeIntervalSince1970
             let bucket = Int((s / 60.0).rounded(.down))
-            fastBuckets[bucket, default: []].append((s, e))
+            fastBuckets[bucket, default: []].append((s, e, fast))
         }
 
         var insertedFasts = 0
+        var backfilledNotes = 0
         for item in snapshot.fasts {
             let itemStart = item.s
             let itemEnd = item.e ?? item.s
             let bucket = Int((itemStart / 60.0).rounded(.down))
-            var isDuplicate = false
+            var matchedRecord: FastRecord?
             for b in (bucket - 1)...(bucket + 1) {
                 if let entries = fastBuckets[b],
-                   entries.contains(where: { abs($0.start - itemStart) <= 60.0 && abs($0.end - itemEnd) <= 60.0 }) {
-                    isDuplicate = true
+                   let match = entries.first(where: { abs($0.start - itemStart) <= 60.0 && abs($0.end - itemEnd) <= 60.0 }) {
+                    matchedRecord = match.record
                     break
                 }
             }
-            if isDuplicate { continue }
+            if let localRecord = matchedRecord {
+                let localNoteTrimmed = localRecord.note?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let backupNoteTrimmed = item.n?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if (localNoteTrimmed == nil || localNoteTrimmed?.isEmpty == true),
+                   let backupNote = backupNoteTrimmed, !backupNote.isEmpty {
+                    localRecord.note = backupNote
+                    backfilledNotes += 1
+                }
+                continue
+            }
 
-            fastBuckets[bucket, default: []].append((itemStart, itemEnd))
             let record = FastRecord(
                 startDate: Date(timeIntervalSince1970: item.s),
                 endDate: item.e.map { Date(timeIntervalSince1970: $0) },
@@ -536,6 +545,7 @@ final class ICloudBackupManager {
                 targetZone: item.z,
                 note: item.n
             )
+            fastBuckets[bucket, default: []].append((itemStart, itemEnd, record))
             context.insert(record)
             insertedFasts += 1
         }
@@ -573,7 +583,7 @@ final class ICloudBackupManager {
             insertedWeights += 1
         }
 
-        if insertedFasts > 0 || insertedWeights > 0 {
+        if insertedFasts > 0 || insertedWeights > 0 || backfilledNotes > 0 {
             try? context.save()
         }
         if insertedFasts > 0 {

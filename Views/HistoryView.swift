@@ -278,6 +278,7 @@ struct HistoryView: View {
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(themeManager.secondaryTextColor)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -494,6 +495,8 @@ struct HistoryView: View {
                 .font(.system(size: 9, weight: .bold))
                 .tracking(0.6)
                 .foregroundStyle(themeManager.secondaryTextColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
 
             Text(value)
                 .font(.system(size: 18, weight: .bold, design: .rounded))

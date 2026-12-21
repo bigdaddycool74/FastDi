@@ -759,12 +759,16 @@ struct WeightView: View {
                 .font(.system(size: 10, weight: .bold))
                 .tracking(0.5)
                 .foregroundStyle(isHighlighted ? themeManager.accentColor : themeManager.secondaryTextColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
 
             if let weightValue {
                 Text(String(format: "%.1f %@", weightValue, unit.rawValue))
                     .font(.system(size: 16, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(themeManager.primaryTextColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             } else {
                 Text("—")
                     .font(.system(size: 16, weight: .bold))
@@ -776,13 +780,17 @@ struct WeightView: View {
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(delta <= 0 ? themeManager.accentColor : themeManager.secondaryTextColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             } else {
                 Text(isHighlighted ? "Most recent" : "No log near date")
                     .font(.caption2)
                     .foregroundStyle(themeManager.secondaryTextColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
         }
-        .frame(width: 132, alignment: .leading)
+        .frame(minWidth: 132, alignment: .leading)
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -1314,7 +1322,7 @@ struct WeightView: View {
             Spacer(minLength: 0)
         }
         .background(themeManager.cardBackgroundColor.ignoresSafeArea())
-        .presentationDetents([.height(280)])
+        .presentationDetents([.height(280), .medium])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(28)
         .preferredColorScheme(.dark)

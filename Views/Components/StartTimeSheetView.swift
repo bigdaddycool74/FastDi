@@ -192,7 +192,7 @@ struct StartTimeSheetView: View {
             Spacer(minLength: 0)
         }
         .background(themeManager.cardBackgroundColor.ignoresSafeArea())
-        .presentationDetents([.height(410)])
+        .presentationDetents([.height(410), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(28)
         .preferredColorScheme(.dark)
