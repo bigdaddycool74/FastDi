@@ -4,14 +4,14 @@ import Foundation
 /// Run `./bump_version.ps1` on Windows (or update these constants) to increment the patch version and refresh the timestamp.
 enum AppBuildInfo {
     /// Semantic version string (starts at 0.0.1 and increments on each release: 0.0.1 -> 0.0.2, etc.).
-    static let version: String = "0.0.17"
+    static let version: String = "0.0.18"
 
     /// Build number integer.
-    static let buildNumber: String = "17"
+    static let buildNumber: String = "18"
 
     /// Exact human-readable build timestamp.
-    static let buildTimestamp: String = "Dec 13, 2026 14:52 EST"
+    static let buildTimestamp: String = "Dec 21, 2026 09:33 EST"
 
     /// ISO-like compact build timestamp.
-    static let buildTimestampISO: String = "2026-12-13 14:52 EST"
+    static let buildTimestampISO: String = "2026-12-21 09:33 EST"
 }
