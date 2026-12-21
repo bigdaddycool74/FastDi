@@ -78,6 +78,7 @@ struct WeightFullHistoryView: View {
                                         .foregroundStyle(themeManager.secondaryTextColor)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Clear search")
                             }
                         }
                         .padding(.horizontal, 14)
@@ -178,6 +179,7 @@ struct WeightFullHistoryView: View {
                                                 .padding(8)
                                         }
                                         .buttonStyle(.plain)
+                                        .accessibilityLabel("Delete weight entry")
                                     }
                                     .padding(14)
                                     .background(

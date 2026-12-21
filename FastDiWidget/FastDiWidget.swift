@@ -73,12 +73,18 @@ struct FastDiWidgetEntry: TimelineEntry {
         return "Fasting. Goal: \(goalLabel)"
     }
 
+    /// Consistent non-empty protocol label fallback shared by `badgeText` and `idleSubtitleText`.
+    private var resolvedProtocolName: String {
+        let trimmed = protocolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Flexi" : trimmed
+    }
+
     /// Badge text for Home Screen widget (`"16h"` or `"Flexi"`).
     var badgeText: String {
         if goalHours > 0 {
             return "\(Int(goalHours.rounded()))h"
         }
-        return protocolName.isEmpty ? "16h" : protocolName
+        return resolvedProtocolName
     }
 
     /// Formatted string for last completed fast duration or configured goal when idle.
@@ -95,9 +101,9 @@ struct FastDiWidgetEntry: TimelineEntry {
             }
         }
         if goalHours > 0 {
-            return "Goal: \(Int(goalHours.rounded()))h (\(protocolName))"
+            return "Goal: \(Int(goalHours.rounded()))h (\(resolvedProtocolName))"
         }
-        return "Goal: 16h (\(protocolName.isEmpty ? "Flexi" : protocolName))"
+        return "Goal: 16h (\(resolvedProtocolName))"
     }
 
     static var placeholderActive: FastDiWidgetEntry {

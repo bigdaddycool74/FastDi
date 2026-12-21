@@ -78,7 +78,13 @@ final class TimerManager {
         let savedHours = defaults.double(forKey: StorageKeys.targetFastHours)
         if hasGoal && savedHours > 0 {
             self.targetFastHours = savedHours
-            self.selectedPresetId = defaults.string(forKey: StorageKeys.selectedPresetId) ?? "\(Int(savedHours)):0"
+            let savedPresetId = defaults.string(forKey: StorageKeys.selectedPresetId)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let savedPresetId, !savedPresetId.isEmpty, savedPresetId != "Flexi" {
+                self.selectedPresetId = savedPresetId
+            } else {
+                self.selectedPresetId = "\(Int(savedHours.rounded())):0"
+            }
         } else {
             self.targetFastHours = nil
             self.selectedPresetId = "Flexi"
@@ -277,7 +283,7 @@ final class TimerManager {
     func refreshLastCompletedFast(from context: ModelContext) {
         var descriptor = FetchDescriptor<FastRecord>(
             predicate: #Predicate { $0.endDate != nil },
-            sortBy: [SortDescriptor(\.startDate, order: .reverse)]
+            sortBy: [SortDescriptor(\.endDate, order: .reverse)]
         )
         descriptor.fetchLimit = 1
         let latest = (try? context.fetch(descriptor))?.first

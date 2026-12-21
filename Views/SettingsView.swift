@@ -150,7 +150,9 @@ struct SettingsView: View {
                 Text(categorySubtitle(for: category))
                     .font(.subheadline)
                     .foregroundStyle(themeManager.secondaryTextColor)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.leading)
             }
 
             Spacer(minLength: 8)

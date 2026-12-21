@@ -664,116 +664,131 @@ struct HistoryView: View {
         let matchingWeight = weightsByDay[calendar.startOfDay(for: endDate)]
             ?? weightsByDay[calendar.startOfDay(for: record.startDate)]
 
-        return Button {
-            openEditFastSheet(for: record)
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                // Top Row: Date Header & Peak Phase Pill Badge
-                HStack(alignment: .center) {
-                    Text(formatRelativeCardDateHeader(endDate))
-                        .font(.caption.weight(.semibold))
+        return VStack(alignment: .leading, spacing: 10) {
+            // Main tappable content area (edit fast) — kept separate from the delete Button to avoid nested buttons
+            Button {
+                openEditFastSheet(for: record)
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    // Top Row: Date Header & Peak Phase Pill Badge
+                    HStack(alignment: .center) {
+                        Text(formatRelativeCardDateHeader(endDate))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(themeManager.secondaryTextColor)
+
+                        Spacer()
+
+                        Text(peakZone.badgeText)
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(peakZone.color.opacity(0.16))
+                            )
+                            .foregroundStyle(peakZone.color)
+                    }
+
+                    // Middle Row: Large Duration Readout & Coinciding Weight Badge
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(record.formattedDurationShort)
+                            .font(.system(size: 26, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(themeManager.primaryTextColor)
+
+                        Spacer()
+
+                        if let matchingWeight {
+                            HStack(spacing: 4) {
+                                Image(systemName: "scalemass.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(themeManager.accentColor)
+                                Text(matchingWeight.formattedWeight(in: themeManager.weightUnit))
+                                    .font(.caption.weight(.bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(themeManager.primaryTextColor)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(themeManager.secondarySurfaceColor)
+                            )
+                        }
+                    }
+
+                    // Optional Fast Note
+                    if let note = record.note, !note.isEmpty {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "note.text")
+                                .font(.caption2)
+                                .foregroundStyle(themeManager.accentColor.opacity(0.85))
+                                .padding(.top, 2)
+                            Text(note)
+                                .font(.caption)
+                                .foregroundStyle(themeManager.secondaryTextColor)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(themeManager.secondarySurfaceColor.opacity(0.75))
+                        )
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            // Bottom Row: Start → End Timestamps & Independent Edit/Delete Actions
+            HStack {
+                Button {
+                    openEditFastSheet(for: record)
+                } label: {
+                    HStack {
+                        Text(
+                            "\(record.startDate.formatted(date: .omitted, time: .shortened)) → \(endDate.formatted(date: .omitted, time: .shortened))"
+                        )
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(themeManager.secondaryTextColor)
 
-                    Spacer()
+                        Spacer()
 
-                    Text(peakZone.badgeText)
-                        .font(.system(size: 11, weight: .bold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule()
-                                .fill(peakZone.color.opacity(0.16))
-                        )
-                        .foregroundStyle(peakZone.color)
-                }
-
-                // Middle Row: Large Duration Readout & Coinciding Weight Badge
-                HStack(alignment: .firstTextBaseline) {
-                    Text(record.formattedDurationShort)
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(themeManager.primaryTextColor)
-
-                    Spacer()
-
-                    if let matchingWeight {
-                        HStack(spacing: 4) {
-                            Image(systemName: "scalemass.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(themeManager.accentColor)
-                            Text(matchingWeight.formattedWeight(in: themeManager.weightUnit))
-                                .font(.caption.weight(.bold))
-                                .monospacedDigit()
-                                .foregroundStyle(themeManager.primaryTextColor)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule()
-                                .fill(themeManager.secondarySurfaceColor)
-                        )
-                    }
-                }
-
-                // Optional Fast Note
-                if let note = record.note, !note.isEmpty {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "note.text")
-                            .font(.caption2)
-                            .foregroundStyle(themeManager.accentColor.opacity(0.85))
-                            .padding(.top, 2)
-                        Text(note)
-                            .font(.caption)
-                            .foregroundStyle(themeManager.secondaryTextColor)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(themeManager.secondarySurfaceColor.opacity(0.75))
-                    )
-                }
-
-                // Bottom Row: Start → End Timestamps & Edit/Delete Action
-                HStack {
-                    Text(
-                        "\(record.startDate.formatted(date: .omitted, time: .shortened)) → \(endDate.formatted(date: .omitted, time: .shortened))"
-                    )
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(themeManager.secondaryTextColor)
-
-                    Spacer()
-
-                    HStack(spacing: 12) {
                         Label("Edit", systemImage: "pencil")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(themeManager.secondaryTextColor)
-
-                        Button(role: .destructive) {
-                            deleteFastRecord(record)
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.caption)
-                                .foregroundStyle(themeManager.secondaryTextColor.opacity(0.8))
-                        }
-                        .buttonStyle(.plain)
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 12)
+
+                Button(role: .destructive) {
+                    deleteFastRecord(record)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.caption)
+                        .foregroundStyle(themeManager.secondaryTextColor.opacity(0.8))
+                        .padding(4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Delete fast record")
             }
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(themeManager.cardBackgroundColor)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(themeManager.borderColor, lineWidth: 1)
-                    )
-            )
         }
-        .buttonStyle(.plain)
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(themeManager.cardBackgroundColor)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(themeManager.borderColor, lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - 5. Manual Fast Entry & Edit Sheet (Dual Wheel DatePickers)

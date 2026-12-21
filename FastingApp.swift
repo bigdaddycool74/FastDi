@@ -131,7 +131,8 @@ struct FastingApp: App {
                                 startDate: fast.startDate,
                                 endDate: fast.endDate,
                                 isCompleted: fast.isCompleted,
-                                targetZone: fast.targetZone
+                                targetZone: fast.targetZone,
+                                note: fast.note
                             )
                         )
                         mergedAny = true

@@ -118,9 +118,27 @@ targets:
         Release:
           ENABLE_PREVIEWS: "NO"
 
+  FastDiTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: FastDiTests
+    dependencies:
+      - target: FastDi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bigdaddycool74.FastDiTests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/FastDi.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/FastDi"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
 schemes:
   FastDi:
     build:
       targets:
         FastDi: all
         FastDiWidgetExtension: all
+    test:
+      targets:
+        - FastDiTests

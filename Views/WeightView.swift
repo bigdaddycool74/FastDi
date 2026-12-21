@@ -1061,6 +1061,7 @@ struct WeightView: View {
                                     .padding(6)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Delete weight entry")
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
@@ -1247,6 +1248,7 @@ struct WeightView: View {
                         .frame(width: 40, height: 40)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Cancel")
 
                 Spacer()
 
@@ -1268,6 +1270,7 @@ struct WeightView: View {
                         .frame(width: 40, height: 40)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Save weight goal")
             }
             .padding(.horizontal, 16)
             .padding(.top, 14)
